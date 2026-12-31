@@ -5,22 +5,6 @@ const os = require('node:os');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 
-// CRITICAL FIX for Windows 11 Build 26300 hybrid GPU crash, sandbox ACL 0x80000003,
-// FakeIP TUN compatibility, and Google cross-site Notebook/cookie partitioning.
-app.disableHardwareAcceleration();
-app.commandLine.appendSwitch('disable-gpu');
-app.commandLine.appendSwitch('disable-gpu-compositing');
-app.commandLine.appendSwitch('no-sandbox');
-app.commandLine.appendSwitch('disable-quic');
-app.commandLine.appendSwitch('disable-features', 'AsyncDns,ThirdPartyStoragePartitioning,TrackingProtection3pcd');
-app.commandLine.appendSwitch('lang', 'zh-CN');
-
-// Clean standard Chrome UA (removes Chinese app name and "Electron/xx" token that Google RPCs reject)
-const CHROME_VER = process.versions.chrome || '146.0.0.0';
-const CHROME_MAJOR = CHROME_VER.split('.')[0];
-const CLEAN_CHROME_UA = `Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${CHROME_VER} Safari/537.36`;
-app.userAgentFallback = CLEAN_CHROME_UA;
-
 // Use writable portable user-data dir so packaged exe never hits AppData permission errors
 const portableDataRoot = app.isPackaged
   ? path.join(path.dirname(process.execPath), 'user-data')
@@ -32,6 +16,47 @@ try {
 } catch {
   // fallback gracefully
 }
+
+// Optional GPU hardware acceleration with crash-boot guard:
+// Default stays safe CPU mode for Windows 11 Build 26300 hybrid GPU compatibility.
+// If the user enables GPU acceleration and the previous GPU launch crashed before
+// did-finish-load, automatically revert to safe CPU mode.
+const gpuGuardFile = path.join(portableDataRoot, '.gpu_boot_guard');
+let gpuEnabledForLaunch = false;
+try {
+  const stateFile = path.join(portableDataRoot, 'studio-state', 'studio-state.json');
+  const rawState = fs.existsSync(stateFile) ? JSON.parse(fs.readFileSync(stateFile, 'utf-8')) : null;
+  if (rawState && rawState.enableGpuAcceleration === true) {
+    if (fs.existsSync(gpuGuardFile)) {
+      fs.unlinkSync(gpuGuardFile);
+      rawState.enableGpuAcceleration = false;
+      fs.writeFileSync(stateFile, JSON.stringify(rawState, null, 2) + '\n', 'utf-8');
+    } else {
+      fs.writeFileSync(gpuGuardFile, new Date().toISOString(), 'utf-8');
+      gpuEnabledForLaunch = true;
+    }
+  } else if (fs.existsSync(gpuGuardFile)) {
+    fs.unlinkSync(gpuGuardFile);
+  }
+} catch {
+  gpuEnabledForLaunch = false;
+}
+
+if (!gpuEnabledForLaunch) {
+  app.disableHardwareAcceleration();
+  app.commandLine.appendSwitch('disable-gpu');
+  app.commandLine.appendSwitch('disable-gpu-compositing');
+}
+app.commandLine.appendSwitch('no-sandbox');
+app.commandLine.appendSwitch('disable-quic');
+app.commandLine.appendSwitch('disable-features', 'AsyncDns,ThirdPartyStoragePartitioning,TrackingProtection3pcd');
+app.commandLine.appendSwitch('lang', 'zh-CN');
+
+// Clean standard Chrome UA (removes Chinese app name and "Electron/xx" token that Google RPCs reject)
+const CHROME_VER = process.versions.chrome || '146.0.0.0';
+const CHROME_MAJOR = CHROME_VER.split('.')[0];
+const CLEAN_CHROME_UA = `Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${CHROME_VER} Safari/537.36`;
+app.userAgentFallback = CLEAN_CHROME_UA;
 
 function logStartup(msg) {
   try {
@@ -502,6 +527,13 @@ async function createWindow() {
   });
 
   await mainWindow.loadURL(serverMeta.url);
+  if (gpuEnabledForLaunch && fs.existsSync(gpuGuardFile)) {
+    try {
+      fs.unlinkSync(gpuGuardFile);
+    } catch {
+      // ignore
+    }
+  }
 
   if (isSmoke) {
     try {

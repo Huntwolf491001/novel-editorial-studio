@@ -727,34 +727,170 @@ export default function App() {
     handleRenameFile,
   ]);
 
-  // Drag resizers
+  // Zero-reflow drag resizers (transform-only guide line during drag, 1 commit on release)
   const startResize = (side: 'left' | 'right', e: React.PointerEvent) => {
     e.preventDefault();
     const startX = e.clientX;
     const startW = side === 'left' ? leftWidth : rightWidth;
     let latestW = startW;
+    let rafId: number | null = null;
+
+    document.body.classList.add('is-resizing');
+    const guide = document.createElement('div');
+    guide.className = 'resize-guide-line';
+    const badge = document.createElement('div');
+    badge.className = 'resize-guide-badge';
+    badge.textContent = `${startW} px`;
+    guide.appendChild(badge);
+    guide.style.transform = `translate3d(${startX}px, 0, 0)`;
+    document.body.appendChild(guide);
 
     const onMove = (ev: PointerEvent) => {
       const dx = ev.clientX - startX;
       latestW = side === 'left'
-        ? Math.min(460, Math.max(190, startW + dx))
-        : Math.min(860, Math.max(320, startW - dx));
-      if (side === 'left') setLeftWidth(latestW);
-      else setRightWidth(latestW);
+        ? Math.min(460, Math.max(190, Math.round(startW + dx)))
+        : Math.min(860, Math.max(320, Math.round(startW - dx)));
+      const guideX = side === 'left' ? startX + (latestW - startW) : startX - (latestW - startW);
+      if (rafId !== null) return;
+      rafId = window.requestAnimationFrame(() => {
+        guide.style.transform = `translate3d(${guideX}px, 0, 0)`;
+        badge.textContent = `${latestW} px`;
+        rafId = null;
+      });
     };
 
-    const onUp = async () => {
+    const cleanup = () => {
+      if (rafId !== null) {
+        window.cancelAnimationFrame(rafId);
+        rafId = null;
+      }
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
-      const nextLayout = {
-        leftWidth: side === 'left' ? latestW : leftWidth,
-        rightWidth: side === 'right' ? latestW : rightWidth,
-      };
-      studio.updateSettings({ layoutPrefs: nextLayout }).catch(() => {});
+      window.removeEventListener('pointercancel', onUp);
+      guide.remove();
+      document.body.classList.remove('is-resizing');
+    };
+
+    const onUp = () => {
+      cleanup();
+      if (latestW !== startW) {
+        if (side === 'left') setLeftWidth(latestW);
+        else setRightWidth(latestW);
+        const nextLayout = {
+          leftWidth: side === 'left' ? latestW : leftWidth,
+          rightWidth: side === 'right' ? latestW : rightWidth,
+        };
+        studio.updateSettings({ layoutPrefs: nextLayout }).catch(() => {});
+      }
     };
 
     window.addEventListener('pointermove', onMove);
     window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
+  };
+
+  const resetPaneWidth = (side: 'left' | 'right') => {
+    const defW = side === 'left' ? 268 : 430;
+    if (side === 'left') setLeftWidth(defW);
+    else setRightWidth(defW);
+    studio.updateSettings({
+      layoutPrefs: {
+        leftWidth: side === 'left' ? defW : leftWidth,
+        rightWidth: side === 'right' ? defW : rightWidth,
+      },
+    }).catch(() => {});
+    showToast(`已重置${side === 'left' ? '左侧目录' : '右侧 AI 栏'}宽度为 ${defW} px`);
+  };
+
+  const handleRenameBook = () => {
+    if (!boot?.activeBook) return;
+    const current = boot.books.find((b) => b.slug === boot.activeBook);
+    setPromptModal({
+      kind: 'input',
+      title: '重命名当前书名',
+      label: `新书名（目录标识：${boot.activeBook}）`,
+      initialValue: current?.title || boot.activeBook,
+      confirmLabel: '保存书名',
+      onConfirm: async (val) => {
+        const nextTitle = val.trim();
+        if (!nextTitle) return;
+        try {
+          const res = await studio.renameBook({ book: boot.activeBook, title: nextTitle });
+          setBoot((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  books: res.books,
+                  bookConfig: prev.bookConfig ? { ...prev.bookConfig, title: res.title } : prev.bookConfig,
+                }
+              : prev
+          );
+          showToast(`书名已更新为《${res.title}》`);
+        } catch (err) {
+          showToast(`重命名失败：${(err as Error).message}`);
+        }
+      },
+    });
+  };
+
+  const handleDeleteBook = () => {
+    if (!boot?.activeBook) return;
+    const current = boot.books.find((b) => b.slug === boot.activeBook);
+    const label = current ? `《${current.title}》（${current.slug}）` : boot.activeBook;
+    setPromptModal({
+      kind: 'confirm',
+      title: '删除当前书目',
+      description: `确定删除 ${label} 吗？\n\n本书将被安全移至 books/.trash/ 回收目录（可随时手动找回，不会影响桌面文稿目录），含 ${current?.finalCount ?? 0} 章定稿、${current?.draftCount ?? 0} 份草稿。`,
+      confirmLabel: '确认移入回收站',
+      danger: true,
+      onConfirm: async () => {
+        try {
+          const res = await studio.deleteBook(boot.activeBook);
+          setBoot(res.bootstrap);
+          setActiveDialogs(res.bootstrap.dialogs || null);
+          if (res.nextActiveBook) {
+            const firstCh = res.bootstrap.chapters?.[0]?.defaultFile;
+            if (firstCh) {
+              await openFile(res.nextActiveBook, firstCh.relPath, res.bootstrap.chapters[0].chapterKey, false);
+            } else {
+              setActiveRelPath('');
+              setContent('');
+              setSavedContent('');
+              setBaselineContent('');
+            }
+          } else {
+            setActiveRelPath('');
+            setContent('');
+            setSavedContent('');
+            setBaselineContent('');
+          }
+          showToast(`已将 ${label} 移至 books/.trash/ 回收目录`);
+        } catch (err) {
+          showToast(`删除书目失败：${(err as Error).message}`);
+        }
+      },
+    });
+  };
+
+  const handleExportFullBook = async () => {
+    if (!boot?.activeBook) return;
+    try {
+      const res = await studio.exportFullBook(boot.activeBook);
+      await studio.revealInFolder(res.filePath);
+      showToast(`已导出全书定稿合集：${res.filename}（${res.chapterCount} 章 · ${res.cjkChars.toLocaleString()} 字）`);
+    } catch (err) {
+      showToast(`导出失败：${(err as Error).message}`);
+    }
+  };
+
+  const handleRevealBookFolder = async () => {
+    if (!boot?.activeBook) return;
+    try {
+      const res = await studio.getBookFolder(boot.activeBook);
+      await studio.revealInFolder(res.bookDir);
+    } catch (err) {
+      showToast(`打开目录失败：${(err as Error).message}`);
+    }
   };
 
   const chapterMetaKey = boot?.activeBook ? `${boot.activeBook}::${activeChapterKey}` : '';
@@ -1118,6 +1254,26 @@ export default function App() {
         onSelectBook={handleSelectBook}
         onNewBook={() => setShowNewBook(true)}
         onOpenBookPacks={() => setShowBookPacks(true)}
+        onRenameBook={handleRenameBook}
+        onDeleteBook={handleDeleteBook}
+        onExportFullBook={handleExportFullBook}
+        onRevealBookFolder={handleRevealBookFolder}
+        liveChangedCount={liveChangedCount}
+        onAnalyzeEditImpact={async () => {
+          if (!boot?.activeBook || !activeRelPath) return;
+          setAnalyzingImpact(true);
+          try {
+            const res = await studio.analyzeEditImpact({
+              book: boot.activeBook,
+              editorContext: buildEditorContext(),
+            });
+            showToast(`已完成跨章联动排查（分析 ${res.editCount} 处修改）`);
+          } catch (err) {
+            showToast(`联动排查失败：${(err as Error).message}`);
+          } finally {
+            setAnalyzingImpact(false);
+          }
+        }}
         kbMountedCount={boot.knowledge?.activeSummary.mountedGlobalCount || 0}
         kbDocCount={boot.knowledge?.activeSummary.totalDocs || 0}
         onOpenKnowledge={() => setShowKbModal(true)}
@@ -1281,7 +1437,14 @@ export default function App() {
           onOpenSettings={() => setShowSettings(true)}
         />
 
-        {showLeft && <div className="pane-resizer" onPointerDown={(e) => startResize('left', e)} title="拖拽调整左侧栏宽度" />}
+        {showLeft && (
+          <div
+            className="pane-resizer"
+            onPointerDown={(e) => startResize('left', e)}
+            onDoubleClick={() => resetPaneWidth('left')}
+            title="拖拽调整左侧栏宽度（双击重置）"
+          />
+        )}
 
         <div className="center-cluster">
           <CenterEditor
@@ -1377,7 +1540,14 @@ export default function App() {
           )}
         </div>
 
-        {showRight && <div className="pane-resizer" onPointerDown={(e) => startResize('right', e)} title="拖拽调整右侧 AI 栏宽度" />}
+        {showRight && (
+          <div
+            className="pane-resizer"
+            onPointerDown={(e) => startResize('right', e)}
+            onDoubleClick={() => resetPaneWidth('right')}
+            title="拖拽调整右侧 AI 栏宽度（双击重置）"
+          />
+        )}
 
         <RightAiDock
           ref={rightDockRef}

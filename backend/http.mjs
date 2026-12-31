@@ -16,9 +16,11 @@ import {
 import {
   buildPrompt,
   computeNextFinalSeq,
+  deleteBook,
   deleteBookAssetFile,
   deleteDraftFile,
   diffParagraphs,
+  exportFullBookManuscript,
   finalizeChapter,
   getBootstrap,
   getPromptContext,
@@ -34,6 +36,7 @@ import {
   readBookConfig,
   readBookFile,
   renameBookAssetFile,
+  renameBookTitle,
   resolveBookDir,
   runPrescan,
   saveBookFile,
@@ -1182,6 +1185,53 @@ export function createStudioHttpServer({
           return;
         }
 
+        if (pathname === '/api/books/rename' && method === 'POST') {
+          const body = await readJsonBody(req);
+          const slug = body.book || state.activeBook;
+          const resRen = renameBookTitle(repoPath, slug, body.title);
+          sendJson(res, 200, { ...resRen, books: listBooks(repoPath) });
+          return;
+        }
+
+        if (pathname === '/api/books/delete' && method === 'POST') {
+          const body = await readJsonBody(req);
+          const slug = body.book || state.activeBook;
+          const resDel = deleteBook(repoPath, slug);
+          const latestState = loadState();
+          const boot = getBootstrap(true);
+          const chapters = boot.repoExists && boot.activeBook
+            ? buildChapterTree(boot.files, latestState.chapterLinks?.[boot.activeBook] || {})
+            : [];
+          const activeDialogs = boot.activeBook ? loadBookDialogs(boot.activeBook) : null;
+          sendJson(res, 200, {
+            ...resDel,
+            bootstrap: {
+              ...boot,
+              chapters,
+              dialogs: activeDialogs,
+              agyStatus: cachedAgyStatus ? { ...cachedAgyStatus, models: cachedAgyModels } : undefined,
+              agyUsage: cachedAgyUsage,
+              relayStatus: relay.getStatus(),
+              bridge: { port: activePort, token: pairingToken, hasPendingPrompt: Boolean(pendingBridgeQueue.prompt) },
+            },
+          });
+          return;
+        }
+
+        if (pathname === '/api/books/export-full' && method === 'POST') {
+          const body = await readJsonBody(req);
+          const slug = body.book || state.activeBook;
+          const resExp = exportFullBookManuscript(repoPath, slug);
+          sendJson(res, 200, resExp);
+          return;
+        }
+
+        if (pathname === '/api/books/folder' && method === 'GET') {
+          const slug = reqUrl.searchParams.get('book') || state.activeBook;
+          sendJson(res, 200, { ok: true, bookDir: resolveBookDir(repoPath, slug) });
+          return;
+        }
+
         if (pathname === '/api/books' && method === 'GET') {
           sendJson(res, 200, { books: listBooks(repoPath), packs: listPacks(repoPath), stylePacks: listStylePacks(repoPath) });
           return;
@@ -1493,6 +1543,7 @@ export function createStudioHttpServer({
             }
             if (['apple', 'paper', 'tinted'].includes(body.surfaceStyle)) s.surfaceStyle = body.surfaceStyle;
             if (typeof body.reducedMotion === 'boolean') s.reducedMotion = body.reducedMotion;
+            if (typeof body.enableGpuAcceleration === 'boolean') s.enableGpuAcceleration = body.enableGpuAcceleration;
             if (body.editorFont === 'sans' || body.editorFont === 'serif') s.editorFont = body.editorFont;
             if (typeof body.editorFontSize === 'number') s.editorFontSize = Math.min(26, Math.max(12, body.editorFontSize));
             if (typeof body.editorLineHeight === 'number') s.editorLineHeight = Math.min(2.6, Math.max(1.3, body.editorLineHeight));

@@ -6,7 +6,9 @@ import {
   BookPlus,
   Camera,
   ClipboardCopy,
+  Download,
   FilePlus2,
+  FolderOpen,
   FolderUp,
   GitCompare,
   Layers,
@@ -20,7 +22,9 @@ import {
   Scissors,
   Search,
   Settings,
+  Sparkles,
   Sun,
+  Trash2,
   Type,
 } from 'lucide-react';
 import { ACCENT_PRESETS, SURFACE_OPTIONS, type SurfaceStyleId } from '../lib/theme';
@@ -41,6 +45,12 @@ interface TopBarProps {
   onOpenImport: () => void;
   onOpenVolumes: () => void;
   onOpenAudit: () => void;
+  onRenameBook?: () => void;
+  onDeleteBook?: () => void;
+  onExportFullBook?: () => void;
+  onRevealBookFolder?: () => void;
+  onAnalyzeEditImpact?: () => void;
+  liveChangedCount?: number;
   onNewChapter: () => void;
   onRenameChapter?: () => void;
   onOpenFind: () => void;
@@ -83,6 +93,12 @@ export function TopBar({
   onOpenImport,
   onOpenVolumes,
   onOpenAudit,
+  onRenameBook,
+  onDeleteBook,
+  onExportFullBook,
+  onRevealBookFolder,
+  onAnalyzeEditImpact,
+  liveChangedCount = 0,
   onNewChapter,
   onRenameChapter,
   onOpenFind,
@@ -223,6 +239,24 @@ export function TopBar({
                 <span className="menubar-icon"><BarChart3 size={13} /></span>
                 <span className="menubar-label">全书质量体检…</span>
               </button>
+              <div className="menubar-sep" />
+              <button className="menubar-item" disabled={!activeBook || !onRenameBook} onClick={() => run(onRenameBook)}>
+                <span className="menubar-icon"><Pencil size={13} /></span>
+                <span className="menubar-label">重命名当前书名…</span>
+              </button>
+              <button className="menubar-item" disabled={!activeBook || !onExportFullBook} onClick={() => run(onExportFullBook)}>
+                <span className="menubar-icon"><Download size={13} /></span>
+                <span className="menubar-label">导出全书定稿合集 (.txt)</span>
+              </button>
+              <button className="menubar-item" disabled={!activeBook || !onRevealBookFolder} onClick={() => run(onRevealBookFolder)}>
+                <span className="menubar-icon"><FolderOpen size={13} /></span>
+                <span className="menubar-label">打开本书所在文件夹</span>
+              </button>
+              <div className="menubar-sep" />
+              <button className="menubar-item danger" disabled={!activeBook || !onDeleteBook} onClick={() => run(onDeleteBook)}>
+                <span className="menubar-icon"><Trash2 size={13} /></span>
+                <span className="menubar-label">删除当前书目…</span>
+              </button>
             </div>
           )}
         </div>
@@ -264,6 +298,11 @@ export function TopBar({
               <button className="menubar-item" onClick={() => run(onOpenDiff)}>
                 <span className="menubar-icon"><GitCompare size={13} /></span>
                 <span className="menubar-label">版本对比…</span>
+              </button>
+              <button className="menubar-item" disabled={!onAnalyzeEditImpact || !activeChapterLabel} onClick={() => run(onAnalyzeEditImpact)}>
+                <span className="menubar-icon"><Sparkles size={13} /></span>
+                <span className="menubar-label">联动排查本次改动影响</span>
+                {liveChangedCount > 0 && <span className="menubar-kbd">已改{liveChangedCount}处</span>}
               </button>
               <button className="menubar-item" onClick={() => run(onOpenSnapshots)}>
                 <span className="menubar-icon"><Camera size={13} /></span>

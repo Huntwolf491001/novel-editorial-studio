@@ -409,6 +409,7 @@ export interface StudioState {
   accentCustomHex?: string;
   surfaceStyle?: 'apple' | 'paper' | 'tinted';
   reducedMotion?: boolean;
+  enableGpuAcceleration?: boolean;
   editorFont: 'sans' | 'serif';
   editorFontSize: number;
   editorLineHeight: number;

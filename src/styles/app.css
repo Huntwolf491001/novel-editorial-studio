@@ -2272,6 +2272,47 @@ input[type="checkbox"].switch-sm:checked::after,
   line-height: 1.4;
 }
 
+/* Zero-reflow pane resize guide */
+body.is-resizing {
+  cursor: col-resize !important;
+  user-select: none !important;
+}
+body.is-resizing webview {
+  pointer-events: none !important;
+}
+.resize-guide-line {
+  position: fixed;
+  top: 44px;
+  bottom: 24px;
+  left: 0;
+  width: 2px;
+  background: var(--accent);
+  z-index: 4000;
+  pointer-events: none;
+  will-change: transform;
+}
+.resize-guide-badge {
+  position: absolute;
+  top: 12px;
+  left: 8px;
+  padding: 2px 7px;
+  border-radius: 6px;
+  background: var(--accent);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.22);
+}
+
+.menubar-item.danger {
+  color: var(--danger);
+}
+.menubar-item.danger:hover:not(:disabled) {
+  background: var(--danger);
+  color: #fff;
+}
+
 /* Respect Reduced Motion preference */
 [data-reduced-motion="true"] *,
 [data-reduced-motion="true"] *::before,

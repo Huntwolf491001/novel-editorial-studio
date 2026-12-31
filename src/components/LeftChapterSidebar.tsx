@@ -328,7 +328,7 @@ export function LeftChapterSidebar({
       <div className="sidebar-top">
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 4 }}>
           <div style={{ display: 'flex', alignItems: 'baseline', gap: 5, minWidth: 0 }}>
-            <span style={{ fontWeight: 700, fontSize: 12.5 }}>目录</span>
+            <span style={{ fontWeight: 700, fontSize: 12.5, whiteSpace: 'nowrap', flexShrink: 0 }}>目录</span>
             <span style={{ fontSize: 10.5, color: 'var(--text-muted)', whiteSpace: 'nowrap' }}>
               {filteredChapters.length}章 · {formatWan(totalChars)}
             </span>

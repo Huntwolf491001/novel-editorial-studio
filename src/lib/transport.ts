@@ -593,6 +593,31 @@ class StudioTransport {
     });
   }
 
+  async renameBook(payload: { book: string; title: string }) {
+    return this.callHttp<{ ok: boolean; slug: string; title: string; books: BootstrapData['books'] }>('/api/books/rename', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  }
+
+  async deleteBook(book: string) {
+    return this.callHttp<{ ok: boolean; slug: string; trashedPath: string; nextActiveBook: string; bootstrap: BootstrapData }>('/api/books/delete', {
+      method: 'POST',
+      body: JSON.stringify({ book }),
+    });
+  }
+
+  async exportFullBook(book: string) {
+    return this.callHttp<{ ok: boolean; filePath: string; filename: string; chapterCount: number; cjkChars: number }>('/api/books/export-full', {
+      method: 'POST',
+      body: JSON.stringify({ book }),
+    });
+  }
+
+  async getBookFolder(book: string) {
+    return this.callHttp<{ ok: boolean; bookDir: string }>(`/api/books/folder?book=${encodeURIComponent(book)}`);
+  }
+
   async abortRelay() {
     if (IS_MCP) return { ok: true };
     return this.callHttp('/api/relay/abort', { method: 'POST', body: '{}' });

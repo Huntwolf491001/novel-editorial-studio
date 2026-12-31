@@ -85,6 +85,7 @@ export function createDefaultState() {
     accentCustomHex: '#0071e3',
     surfaceStyle: 'apple',
     reducedMotion: false,
+    enableGpuAcceleration: false,
     editorFont: 'serif',
     editorFontSize: 16,
     editorLineHeight: 1.95,
@@ -148,6 +149,7 @@ function readRawState() {
       accentCustomHex: typeof parsed.accentCustomHex === 'string' && /^#[0-9a-fA-F]{6}$/.test(parsed.accentCustomHex) ? parsed.accentCustomHex : def.accentCustomHex,
       surfaceStyle: ['apple', 'paper', 'tinted'].includes(parsed.surfaceStyle) ? parsed.surfaceStyle : def.surfaceStyle,
       reducedMotion: Boolean(parsed.reducedMotion),
+      enableGpuAcceleration: Boolean(parsed.enableGpuAcceleration),
       quickPrompts: Array.isArray(parsed.quickPrompts)
         ? parsed.quickPrompts.filter((q) => q && q.label && q.prompt)
         : [],
@@ -456,6 +458,7 @@ export function sanitizeStateForPublic(state) {
     accentCustomHex: state.accentCustomHex || '#0071e3',
     surfaceStyle: state.surfaceStyle || 'apple',
     reducedMotion: Boolean(state.reducedMotion),
+    enableGpuAcceleration: Boolean(state.enableGpuAcceleration),
     editorFont: state.editorFont,
     editorFontSize: state.editorFontSize ?? 16,
     editorLineHeight: state.editorLineHeight ?? 1.95,

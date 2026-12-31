@@ -82,7 +82,7 @@ export function listBooks(repoPath) {
   const entries = fs.readdirSync(booksDir, { withFileTypes: true });
   const books = [];
   for (const ent of entries) {
-    if (!ent.isDirectory()) continue;
+    if (!ent.isDirectory() || ent.name.startsWith('.')) continue;
     const cfgPath = path.join(booksDir, ent.name, 'book_config.json');
     if (!fs.existsSync(cfgPath)) continue;
     try {
@@ -776,6 +776,94 @@ function readVolumeConfigSafe(repoPath, slug) {
   } catch {
     return { volumes: [] };
   }
+}
+
+export function renameBookTitle(repoPath, slug, newTitle) {
+  const cleanTitle = String(newTitle || '').trim();
+  if (!cleanTitle) {
+    throw new Error('新书名不能为空');
+  }
+  const bookDir = resolveBookDir(repoPath, slug);
+  const cfgPath = path.join(bookDir, 'book_config.json');
+  if (!fs.existsSync(cfgPath)) {
+    throw new Error(`找不到书目配置：${cfgPath}`);
+  }
+  const cfg = JSON.parse(fs.readFileSync(cfgPath, 'utf-8').replace(/^\uFEFF/, ''));
+  cfg.title = cleanTitle;
+  const tmp = `${cfgPath}.studio.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(cfg, null, 2) + '\n', 'utf-8');
+  fs.renameSync(tmp, cfgPath);
+  return { ok: true, slug, title: cleanTitle };
+}
+
+export function deleteBook(repoPath, slug) {
+  const bookDir = resolveBookDir(repoPath, slug);
+  if (!fs.existsSync(bookDir)) {
+    throw new Error(`找不到书目目录：${slug}`);
+  }
+  const trashDir = path.join(repoPath, 'books', '.trash');
+  fs.mkdirSync(trashDir, { recursive: true });
+  const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+  const trashedPath = path.join(trashDir, `${slug}_${stamp}`);
+  try {
+    fs.renameSync(bookDir, trashedPath);
+  } catch {
+    fs.cpSync(bookDir, trashedPath, { recursive: true });
+    fs.rmSync(bookDir, { recursive: true, force: true });
+  }
+
+  const remainingBooks = listBooks(repoPath);
+  const nextActiveBook = remainingBooks[0]?.slug || '';
+
+  updateState((s) => {
+    if (s.chapterLinks && s.chapterLinks[slug]) {
+      delete s.chapterLinks[slug];
+    }
+    if (s.chapterMeta) {
+      for (const key of Object.keys(s.chapterMeta)) {
+        if (key.startsWith(`${slug}::`)) delete s.chapterMeta[key];
+      }
+    }
+    if (s.activeBook === slug) {
+      s.activeBook = nextActiveBook;
+    }
+    return s;
+  });
+
+  return { ok: true, slug, trashedPath, remainingBooks, nextActiveBook };
+}
+
+export function exportFullBookManuscript(repoPath, slug) {
+  const bookDir = resolveBookDir(repoPath, slug);
+  const cfg = readBookConfig(repoPath, slug);
+  const title = cfg.title || slug;
+  const files = listBookFiles(repoPath, slug);
+  const finals = [...files.finals];
+  if (finals.length === 0) {
+    throw new Error('本书暂无已定稿章节（finals/ 为空），无法导出全书合集');
+  }
+
+  const sections = [`《${title}》`, ''];
+  let totalCjk = 0;
+  for (const f of finals) {
+    const raw = fs.readFileSync(path.join(bookDir, f.relPath), 'utf-8').replace(/^\uFEFF/, '').trim();
+    if (!raw) continue;
+    const chTitle = f.name.replace(/\.(md|txt)$/i, '').trim();
+    sections.push(chTitle, '', raw, '', '');
+    totalCjk += (raw.match(/[\u4e00-\u9fff]/g) || []).length;
+  }
+
+  const safeTitle = title.replace(/[<>:"/\\|?*]/g, '_').trim() || slug;
+  const filename = `_export_${safeTitle}.txt`;
+  const filePath = path.join(bookDir, filename);
+  fs.writeFileSync(filePath, sections.join('\n').trimEnd() + '\n', 'utf-8');
+  return {
+    ok: true,
+    filePath,
+    filename,
+    chapterCount: finals.length,
+    cjkChars: totalCjk,
+  };
 }
 
 export function getBootstrap(includePrivate = false) {

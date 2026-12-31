@@ -167,6 +167,7 @@ export function SettingsModal({ state, agyStatus, bridge, onClose, onSaved, onTo
   const [accentCustomHex, setAccentCustomHex] = useState<string>(state.accentCustomHex || '#0071e3');
   const [surfaceStyle, setSurfaceStyle] = useState<SurfaceStyleId>(state.surfaceStyle || 'apple');
   const [reducedMotion, setReducedMotion] = useState<boolean>(Boolean(state.reducedMotion));
+  const [enableGpuAcceleration, setEnableGpuAcceleration] = useState<boolean>(Boolean(state.enableGpuAcceleration));
   const [editorFont, setEditorFont] = useState<'sans' | 'serif'>(state.editorFont || 'serif');
   const [editorFontSize, setEditorFontSize] = useState(state.editorFontSize || 16);
   const [editorLineHeight, setEditorLineHeight] = useState(state.editorLineHeight || 1.95);
@@ -246,6 +247,7 @@ export function SettingsModal({ state, agyStatus, bridge, onClose, onSaved, onTo
         accentCustomHex,
         surfaceStyle,
         reducedMotion,
+        enableGpuAcceleration,
         editorFont,
         editorFontSize,
         editorLineHeight,
@@ -730,9 +732,13 @@ export function SettingsModal({ state, agyStatus, bridge, onClose, onSaved, onTo
                     </div>
                   </div>
 
-                  <label style={{ display: 'flex', alignItems: 'center', gap: 7, fontSize: 12, cursor: 'pointer' }}>
-                    <input type="checkbox" checked={reducedMotion} onChange={(e) => setReducedMotion(e.target.checked)} />
+                  <label className="setting-toggle-row" style={{ marginTop: 4 }}>
                     <span>减弱动态效果（关闭弹窗与菜单弹性微动效）</span>
+                    <input type="checkbox" checked={reducedMotion} onChange={(e) => setReducedMotion(e.target.checked)} />
+                  </label>
+                  <label className="setting-toggle-row" style={{ marginTop: 8 }}>
+                    <span>启用 GPU 硬件加速（实验性 · 重启生效，异常自动回退）</span>
+                    <input type="checkbox" checked={enableGpuAcceleration} onChange={(e) => setEnableGpuAcceleration(e.target.checked)} />
                   </label>
                 </div>
 
