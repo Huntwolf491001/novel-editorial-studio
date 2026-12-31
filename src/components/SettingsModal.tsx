@@ -256,8 +256,19 @@ export function SettingsModal({ state, agyStatus, bridge, onClose, onSaved, onTo
     }
   };
 
+  const handleCancel = () => {
+    applyStudioTheme({
+      theme: state.theme || 'light',
+      accentPreset: state.accentPreset || 'apple_blue',
+      accentCustomHex: state.accentCustomHex || '#0071e3',
+      surfaceStyle: state.surfaceStyle || 'apple',
+      reducedMotion: Boolean(state.reducedMotion),
+    });
+    onClose();
+  };
+
   return (
-    <div className="modal-backdrop" onClick={onClose}>
+    <div className="modal-backdrop" onClick={handleCancel}>
       <div
         className="modal"
         style={{ width: 'min(780px, 100%)', height: 'min(640px, 88vh)' }}
@@ -265,7 +276,7 @@ export function SettingsModal({ state, agyStatus, bridge, onClose, onSaved, onTo
       >
         <div className="modal-header">
           <span>设置</span>
-          <button className="btn btn-ghost" onClick={onClose}><X size={16} /></button>
+          <button className="btn btn-ghost" onClick={handleCancel}><X size={16} /></button>
         </div>
 
         <div className="settings-shell">
@@ -770,7 +781,7 @@ export function SettingsModal({ state, agyStatus, bridge, onClose, onSaved, onTo
         </div>
 
         <div className="modal-footer">
-          <button className="btn" onClick={onClose}>取消</button>
+          <button className="btn" onClick={handleCancel}>取消</button>
           <button className="btn btn-primary" onClick={handleSave} disabled={saving}>
             {saving ? '保存中…' : '保存设置'}
           </button>
