@@ -234,7 +234,7 @@ export function SettingsModal({ state, agyStatus, bridge, onClose, onSaved, onTo
         deepseekBaseUrl: deepseekBaseUrl.trim() || 'https://api.deepseek.com',
         deepseekModel: deepseekModel.trim() || 'deepseek-chat',
         autoHandoffOnQuota,
-        quotaFallbackTarget,
+        quotaFallbackTarget: 'gemini_web',
         localPromptAssembly,
         theme,
         accentPreset,
@@ -462,35 +462,24 @@ export function SettingsModal({ state, agyStatus, bridge, onClose, onSaved, onTo
                 {/* Editor Engine & DeepSeek Seamless Handoff */}
                 <div className="card">
                   <div className="card-title">
-                    <span>编审备用引擎 &amp; DeepSeek 无缝交接</span>
+                    <span>双 Web 备用模式 &amp; DeepSeek 交接总结 API</span>
                     <span className={`badge ${state.hasDeepseekApiKey ? 'badge-ok' : 'badge-muted'}`}>
                       {state.hasDeepseekApiKey ? 'DeepSeek 已配置' : '未配置 DeepSeek'}
                     </span>
                   </div>
-                  <div className="form-grid" style={{ marginBottom: 10 }}>
-                    <div>
-                      <label className="field-label">当前编审引擎</label>
-                      <select
-                        className="select"
-                        value={editorEngine}
-                        onChange={(e) => setEditorEngine(e.target.value as 'antigravity' | 'deepseek' | 'gemini_web')}
-                      >
-                        <option value="antigravity">反重力 CLI（主引擎）</option>
-                        <option value="gemini_web">Gemini 网页编审窗（双网页·0额度）</option>
-                        <option value="deepseek">DeepSeek API（全自动接管）</option>
-                      </select>
-                    </div>
-                    <div>
-                      <label className="field-label">额度耗尽默认切换至</label>
-                      <select
-                        className="select"
-                        value={quotaFallbackTarget}
-                        onChange={(e) => setQuotaFallbackTarget(e.target.value as 'gemini_web' | 'deepseek')}
-                      >
-                        <option value="gemini_web">Gemini 网页编审窗（配 DeepSeek 总结）</option>
-                        <option value="deepseek">DeepSeek API 直接接管</option>
-                      </select>
-                    </div>
+                  <div style={{ fontSize: 11.5, color: 'var(--text-muted)', marginBottom: 10 }}>
+                    DeepSeek 仅用于在反重力没额度时提炼《编审交接工作总结》，不参与审稿或写大纲；编审与执笔全部由 Gemini 网页版承担。
+                  </div>
+                  <div style={{ marginBottom: 10 }}>
+                    <label className="field-label">当前编审引擎</label>
+                    <select
+                      className="select"
+                      value={editorEngine === 'gemini_web' ? 'gemini_web' : 'antigravity'}
+                      onChange={(e) => setEditorEngine(e.target.value as 'antigravity' | 'deepseek' | 'gemini_web')}
+                    >
+                      <option value="antigravity">反重力 CLI（主引擎）</option>
+                      <option value="gemini_web">双 Web 模式（Gemini 编审网页 · 0 额度备用）</option>
+                    </select>
                   </div>
                   <div className="form-grid" style={{ marginBottom: 8 }}>
                     <div>

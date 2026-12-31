@@ -421,30 +421,26 @@ export default function App() {
         });
       },
       onAgyQuotaExhausted: async (ev) => {
-        showToast('检测到反重力额度已耗尽…');
-        if (ev.autoHandoff && (ev.defaultTarget === 'gemini_web' || (ev.defaultTarget === 'deepseek' && ev.hasDeepseekApiKey))) {
+        showToast('检测到反重力额度已耗尽，准备交接至双 Web 模式…');
+        if (ev.autoHandoff) {
           try {
             const res = await studio.executeHandoff({
               book: ev.book || bootRef.current?.activeBook || '',
               chapterKey: ev.chapterKey,
               fromEngine: 'antigravity',
-              targetEngine: ev.defaultTarget,
+              targetEngine: 'gemini_web',
               openFreshWebChat: true,
               resumeInterrupted: true,
             });
             if (res.bootstrap) setBoot(res.bootstrap);
             setForceRightTab('antigravity');
-            showToast(
-              ev.defaultTarget === 'deepseek'
-                ? '反重力额度耗尽，DeepSeek 已自动总结交接并续跑任务！'
-                : '反重力额度耗尽，已生成交接总结并切至 Gemini 编审网页！'
-            );
+            showToast('反重力额度耗尽，已用交接总结自动切换至双 Web 模式！');
             return;
           } catch (err) {
             showToast(`自动交接失败：${(err as Error).message}`);
           }
         }
-        setHandoffModal({ defaultTarget: ev.defaultTarget, quotaEvent: ev });
+        setHandoffModal({ defaultTarget: 'gemini_web', quotaEvent: ev });
       },
       onEditorLoad: async (info) => {
         setActiveRelPath(info.relPath);
@@ -1421,10 +1417,8 @@ export default function App() {
             const res = await studio.updateSettings({ editorEngine: engine });
             setBoot(res.bootstrap);
             showToast(
-              engine === 'deepseek'
-                ? '编审引擎已切至：DeepSeek API 全自动接管'
-                : engine === 'gemini_web'
-                ? '编审引擎已切至：Gemini 网页编审窗（双网页隔离）'
+              engine === 'gemini_web'
+                ? '已切至：双 Web 模式（Gemini 编审网页 + 执笔网页）'
                 : '编审引擎已切回：反重力 CLI'
             );
           }}

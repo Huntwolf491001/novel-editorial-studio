@@ -23,12 +23,6 @@ interface HandoffModalProps {
   onToast: (msg: string) => void;
 }
 
-const ENGINE_OPTIONS: { id: EditorEngine; label: string; desc: string }[] = [
-  { id: 'gemini_web', label: 'Gemini 网页编审窗', desc: '双网页隔离 · 0 反重力额度 · 补丁精修' },
-  { id: 'deepseek', label: 'DeepSeek API', desc: '全自动流式接管 · 0 手动切换' },
-  { id: 'antigravity', label: '反重力 (AGY)', desc: '额度恢复后切回主引擎' },
-];
-
 export function HandoffModal({
   book,
   chapterKey,
@@ -43,14 +37,11 @@ export function HandoffModal({
   onCompleted,
   onToast,
 }: HandoffModalProps) {
-  const initialTarget: EditorEngine =
-    defaultTarget && defaultTarget !== currentEngine
-      ? defaultTarget
-      : currentEngine === 'antigravity'
-      ? 'gemini_web'
-      : 'antigravity';
+  const isGoingToWeb =
+    defaultTarget === 'gemini_web' ||
+    (defaultTarget !== 'antigravity' && currentEngine !== 'gemini_web');
+  const targetEngine: EditorEngine = isGoingToWeb ? 'gemini_web' : 'antigravity';
 
-  const [targetEngine, setTargetEngine] = useState<EditorEngine>(initialTarget);
   const [brief, setBrief] = useState('');
   const [usedDeepseek, setUsedDeepseek] = useState<boolean | null>(null);
   const [fallbackReason, setFallbackReason] = useState('');
@@ -59,16 +50,14 @@ export function HandoffModal({
   const [generating, setGenerating] = useState(false);
   const [executing, setExecuting] = useState(false);
 
-  const engineLabel = (id: EditorEngine) => ENGINE_OPTIONS.find((x) => x.id === id)?.label || id;
-
-  const generatePreview = async (nextTarget = targetEngine) => {
+  const generatePreview = async () => {
     setGenerating(true);
     try {
       const res = await studio.previewHandoff({
         book,
         chapterKey,
         fromEngine: currentEngine,
-        targetEngine: nextTarget,
+        targetEngine,
         webTranscript: webTranscript || null,
         editorContext: editorContext || null,
       });
@@ -83,7 +72,7 @@ export function HandoffModal({
   };
 
   useEffect(() => {
-    generatePreview(initialTarget);
+    generatePreview();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -114,13 +103,13 @@ export function HandoffModal({
     <div className="modal-backdrop" onClick={onClose}>
       <div
         className="modal"
-        style={{ width: 'min(640px, 100%)', maxHeight: '88vh', display: 'flex', flexDirection: 'column' }}
+        style={{ width: 'min(620px, 100%)', maxHeight: '88vh', display: 'flex', flexDirection: 'column' }}
         onClick={(e) => e.stopPropagation()}
       >
         <div className="modal-header">
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
             <Sparkles size={15} color="var(--accent)" />
-            <span>无缝编审交接 · 总结接棒</span>
+            <span>{isGoingToWeb ? '一键切换双 Web 模式 · 交接总结' : '切回反重力 · 交接总结'}</span>
           </div>
           <button className="btn btn-ghost" onClick={onClose}><X size={16} /></button>
         </div>
@@ -128,13 +117,13 @@ export function HandoffModal({
         <div style={{ padding: 16, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 12 }}>
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12.5 }}>
-              <span className="badge badge-muted">当前：{engineLabel(currentEngine)}</span>
+              <span className="badge badge-muted">{isGoingToWeb ? '反重力 CLI' : '双 Web 模式'}</span>
               <ArrowRight size={13} color="var(--text-muted)" />
-              <span style={{ fontWeight: 600 }}>切换至：</span>
+              <span className="badge badge-accent">{isGoingToWeb ? '双 Web 模式（编审网页 + 执笔网页）' : '反重力 CLI'}</span>
             </div>
             <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
               <span className={`badge ${hasDeepseekApiKey ? 'badge-ok' : 'badge-warn'}`}>
-                {hasDeepseekApiKey ? 'DeepSeek 总结已就绪' : '未配 DeepSeek Key（本地摘要兜底）'}
+                {hasDeepseekApiKey ? 'DeepSeek 仅用于总结交接' : '未配 DeepSeek Key（本地摘要兜底）'}
               </span>
               {!hasDeepseekApiKey && (
                 <button className="btn btn-sm" onClick={onOpenSettings}>去配置</button>
@@ -142,26 +131,8 @@ export function HandoffModal({
             </div>
           </div>
 
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 8 }}>
-            {ENGINE_OPTIONS.map((opt) => {
-              const active = targetEngine === opt.id;
-              const isSame = opt.id === currentEngine;
-              return (
-                <button
-                  key={opt.id}
-                  className={`pack-card ${active ? 'selected' : ''}`}
-                  style={{ flexDirection: 'column', gap: 4, textAlign: 'left', opacity: isSame ? 0.5 : 1 }}
-                  disabled={isSame}
-                  onClick={() => {
-                    setTargetEngine(opt.id);
-                    generatePreview(opt.id);
-                  }}
-                >
-                  <span style={{ fontWeight: 600, fontSize: 12 }}>{opt.label}</span>
-                  <span style={{ fontSize: 10.5, color: 'var(--text-muted)', lineHeight: 1.35 }}>{opt.desc}</span>
-                </button>
-              );
-            })}
+          <div style={{ fontSize: 11.5, color: 'var(--text-muted)', lineHeight: 1.5 }}>
+            DeepSeek <strong>仅负责提炼当前工作状态并交接</strong>，不参与审稿或写大纲。切换后编审与执笔均由 Gemini 网页版承担（0 反重力额度）。
           </div>
 
           {interruptedTask && (
@@ -181,7 +152,7 @@ export function HandoffModal({
             </div>
           )}
 
-          {targetEngine === 'gemini_web' && (
+          {isGoingToWeb && (
             <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, cursor: 'pointer' }}>
               <input
                 type="checkbox"
@@ -201,7 +172,7 @@ export function HandoffModal({
               <button
                 className="btn btn-sm"
                 disabled={generating}
-                onClick={() => generatePreview(targetEngine)}
+                onClick={generatePreview}
               >
                 <RefreshCw size={11} className={generating ? 'spin' : ''} /> {generating ? '总结中…' : '重新生成'}
               </button>
@@ -223,10 +194,14 @@ export function HandoffModal({
           <button className="btn" onClick={onClose}>取消</button>
           <button
             className="btn btn-primary"
-            disabled={executing || generating || targetEngine === currentEngine}
+            disabled={executing || generating}
             onClick={handleConfirm}
           >
-            {executing ? '交接中…' : `确认交接至「${engineLabel(targetEngine)}」`}
+            {executing
+              ? '交接中…'
+              : isGoingToWeb
+              ? '确认切换双 Web 并自动发送交接总结'
+              : '确认切回反重力并注入交接总结'}
           </button>
         </div>
       </div>

@@ -211,6 +211,23 @@ export const RightAiDock = forwardRef<RightAiDockHandle, RightAiDockProps>(funct
   const lastEditorAutoFilledRef = useRef<string>('');
   const webWatchTimerRef = useRef<number | null>(null);
   const editorWatchTimerRef = useRef<number | null>(null);
+  const editorWebviewMountedRef = useRef<boolean>(editorEngine === 'gemini_web');
+
+  const waitForWebviewInputReady = async (wvRef: { current: any }, timeoutMs = 15000): Promise<boolean> => {
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      if (wvRef.current?.executeJavaScript) {
+        const ready = await wvRef.current
+          .executeJavaScript(
+            `Boolean(document.querySelector('rich-textarea div[contenteditable="true"], .ql-editor[contenteditable="true"], div[contenteditable="true"][role="textbox"], textarea'))`
+          )
+          .catch(() => false);
+        if (ready) return true;
+      }
+      await new Promise((r) => setTimeout(r, 350));
+    }
+    return false;
+  };
 
   const stopEditorWebCompletionWatch = () => {
     if (editorWatchTimerRef.current !== null) {
@@ -223,7 +240,10 @@ export const RightAiDock = forwardRef<RightAiDockHandle, RightAiDockProps>(funct
   useEffect(() => () => stopEditorWebCompletionWatch(), []);
 
   useEffect(() => {
-    if (editorEngine === 'gemini_web') setEditorWebviewEverMounted(true);
+    if (editorEngine === 'gemini_web') {
+      setEditorWebviewEverMounted(true);
+      editorWebviewMountedRef.current = true;
+    }
   }, [editorEngine]);
 
   useEffect(() => {
@@ -539,10 +559,20 @@ export const RightAiDock = forwardRef<RightAiDockHandle, RightAiDockProps>(funct
       const shouldAutoSend = Boolean(pendingEditorWebFill.autoSend);
       const shouldOpenFresh = Boolean(pendingEditorWebFill.openFreshChat);
       const runFill = async () => {
-        if (shouldOpenFresh && editorWebviewRef.current?.loadURL) {
-          setEditorWebviewUrl('https://gemini.google.com/app');
-          await editorWebviewRef.current.loadURL('https://gemini.google.com/app').catch(() => {});
-          await new Promise((r) => setTimeout(r, 1200));
+        const alreadyMounted = editorWebviewMountedRef.current;
+        if (shouldOpenFresh && alreadyMounted && editorWebviewRef.current?.loadURL) {
+          const curUrl = String(editorWebviewRef.current.getURL?.() || '');
+          if (!/^https:\/\/gemini\.google\.com\/app\/?$/i.test(curUrl.split('?')[0].split('#')[0])) {
+            setEditorWebviewUrl('https://gemini.google.com/app');
+            await editorWebviewRef.current.loadURL('https://gemini.google.com/app').catch(() => {});
+          }
+        }
+        const ready = await waitForWebviewInputReady(editorWebviewRef, 15000);
+        editorWebviewMountedRef.current = true;
+        if (!ready) {
+          await studio.copyText(pendingEditorWebFill.prompt);
+          onToast('编审网页尚未加载完成，交接内容已复制到剪贴板');
+          return;
         }
         const snap = editorWebviewRef.current?.executeJavaScript
           ? await editorWebviewRef.current.executeJavaScript(buildInspectWebGenerationScript()).catch(() => null)
@@ -828,45 +858,16 @@ export const RightAiDock = forwardRef<RightAiDockHandle, RightAiDockProps>(funct
             {!IS_MCP && (
               <select
                 className="select"
-                style={{ width: 72, flexShrink: 0, fontSize: 11, padding: '2px 3px', height: 24 }}
-                value={editorEngine}
+                style={{ width: 78, flexShrink: 0, fontSize: 11, padding: '2px 3px', height: 24 }}
+                value={editorEngine === 'gemini_web' ? 'gemini_web' : 'antigravity'}
                 onChange={(e) => onChangeEditorEngine?.(e.target.value as EditorEngine)}
-                title="切换编审引擎（反重力 / DeepSeek API / Gemini 网页编审窗）"
+                title="切换编审引擎（反重力 / 双 Web 模式）"
               >
                 <option value="antigravity">反重力</option>
-                <option value="deepseek">DeepSeek</option>
-                <option value="gemini_web">网页编审</option>
+                <option value="gemini_web">双Web编审</option>
               </select>
             )}
-            {editorEngine === 'deepseek' ? (
-              <>
-                <select
-                  className="select"
-                  style={{ flex: 1, minWidth: 0, padding: '2px 5px', fontSize: 11, height: 24 }}
-                  value={deepseekModel}
-                  onChange={(e) => onChangeDeepseekModel?.(e.target.value)}
-                >
-                  <option value="deepseek-chat">deepseek-chat</option>
-                  <option value="deepseek-reasoner">deepseek-reasoner</option>
-                </select>
-                <button
-                  className="btn btn-sm"
-                  style={{ padding: '2px 6px', fontSize: 11, flexShrink: 0 }}
-                  onClick={() => onOpenHandoff?.('antigravity')}
-                  title="生成总结并无缝交接至其他编审引擎"
-                >
-                  接棒
-                </button>
-                <button
-                  className="btn btn-ghost btn-sm"
-                  style={{ padding: '2px 4px', flexShrink: 0 }}
-                  onClick={onOpenSettings}
-                  title="DeepSeek API 设置"
-                >
-                  <Settings2 size={13} />
-                </button>
-              </>
-            ) : editorEngine === 'gemini_web' ? (
+            {editorEngine === 'gemini_web' ? (
               <div style={{ display: 'flex', alignItems: 'center', gap: 2, flexWrap: 'nowrap', marginLeft: 'auto', minWidth: 0 }}>
                 <button className="btn btn-ghost btn-sm" style={{ padding: '2px 4px' }} onClick={() => editorWebviewRef.current?.goBack?.()} title="后退">
                   <ArrowLeft size={12} />
@@ -876,6 +877,14 @@ export const RightAiDock = forwardRef<RightAiDockHandle, RightAiDockProps>(funct
                 </button>
                 <button className="btn btn-sm" style={{ padding: '2px 6px', fontSize: 11 }} onClick={fillEditorWebviewPromptBtn} title="填入最近审校指令">① 填</button>
                 <button className="btn btn-primary btn-sm" style={{ padding: '2px 6px', fontSize: 11 }} onClick={grabEditorWebviewReplyAndResume} title="抓回回复并自动合入补丁">② 抓回</button>
+                <button
+                  className="btn btn-sm"
+                  style={{ padding: '2px 6px', fontSize: 11 }}
+                  onClick={() => onOpenHandoff?.('antigravity')}
+                  title="用 DeepSeek 总结当前进度并切回反重力"
+                >
+                  切回
+                </button>
                 {editorAutoWatch === 'watching' && (
                   <button
                     className="badge badge-accent"

@@ -1199,12 +1199,6 @@ export function createStudioHttpServer({
           const body = await readJsonBody(req);
           const result = await runCocreateTurn({
             repoPath,
-            editorEngine: state.editorEngine || 'antigravity',
-            deepseekConfig: {
-              apiKey: state.deepseekApiKey || '',
-              baseUrl: state.deepseekBaseUrl || 'https://api.deepseek.com',
-              model: state.deepseekModel || 'deepseek-chat',
-            },
             agyModel: state.agyModel,
             orchestrator: {
               planner: state.orchestratorPlanner || '',

@@ -1986,16 +1986,26 @@ export function createRelayOrchestrator({
       return { verdict: 'NEEDS_FIX', savedRelPath, targetFinalFilename: finalName, revisedText, diff, prescan: scan, learningSummary };
     } catch (err) {
       const quotaHit = handleAgyFailure(err, {
-        kind: 'start_relay',
+        kind: 'verify_review',
         book,
         chapterKey,
-        args: { book, chapterKey, userRequest, cleanChat, targetWords, templateMode, quotaMode, selectedCharacterIds, pov, hardState, infoBoundary, editorContext },
+        args: {
+          book,
+          chapterKey,
+          content: normalizedUser,
+          prevRelPath,
+          targetFinalFilename,
+          alsoExportDesktop,
+          guardrailsChecked,
+          baselineContent,
+          deferFinalize,
+        },
       });
       activeRun = null;
       setStatus({
         running: false,
         stage: 'error',
-        message: quotaHit ? '反重力额度已耗尽，可一键交接至 Gemini 网页编审或 DeepSeek 接管' : err?.message || String(err),
+        message: quotaHit ? '反重力额度已耗尽，可一键交接至双 Web 模式（Gemini 编审网页）' : err?.message || String(err),
         book,
         chapterKey,
       });
@@ -2027,12 +2037,45 @@ export function createRelayOrchestrator({
       return msgObj;
     }
 
-    // Handle direct chat routed to DeepSeek or Gemini Editor Webview
+    // Handle direct chat routed to Gemini Editor Webview (Dual-Web mode)
     if (target === 'antigravity' && state.editorEngine === 'gemini_web') {
+      let bookTitle = book;
+      try {
+        const cfg = readBookConfig(repoPath, book);
+        if (cfg?.title) bookTitle = cfg.title;
+      } catch {
+        // ignore
+      }
+      const openFresh = Boolean(pendingEditorWebBrief);
+      const outPrompt = pendingEditorWebBrief
+        ? buildEditorWebOnboardingPrompt({ brief: pendingEditorWebBrief, bookTitle, nextTaskPrompt: message })
+        : message;
+      pendingEditorWebBrief = '';
+
       const msgObj = makeMsg('user', message, { kind: 'direct_editor_web' });
       appendChat(book, 'antigravity', msgObj);
-      broadcast('editor-web-fill', { prompt: message, autoSend: false, kind: 'direct' });
-      setStatus({ running: false, stage: 'done', message: '已将消息填入 Gemini 编审网页输入框，请检查后点击发送。', book, chapterKey: '' });
+      activeRun = {
+        id: `ed_chat_${Date.now()}`,
+        abortController: new AbortController(),
+        book,
+        chapterKey: editorContext?.chapterKey || '',
+        editorWebPending: { kind: 'direct', book, chapterKey: editorContext?.chapterKey || '', prompt: outPrompt },
+      };
+      broadcast('editor-web-fill', {
+        prompt: outPrompt,
+        autoSend: openFresh ? Boolean(state.autoRelay) : false,
+        openFreshChat: openFresh,
+        kind: 'direct',
+      });
+      setStatus({
+        running: false,
+        stage: openFresh ? 'waiting_editor_web' : 'done',
+        message: openFresh
+          ? '已携带交接总结与提问填入 Gemini 编审网页。'
+          : '已将消息填入 Gemini 编审网页输入框，请检查后点击发送。',
+        book,
+        chapterKey: editorContext?.chapterKey || '',
+      });
       return msgObj;
     }
 
@@ -2146,8 +2189,23 @@ export function createRelayOrchestrator({
       setStatus({ running: false, stage: 'idle', message: '就绪', book, chapterKey: '' });
       return msg;
     } catch (err) {
+      const quotaHit =
+        target === 'antigravity'
+          ? handleAgyFailure(err, {
+              kind: 'direct_chat',
+              book,
+              chapterKey: editorContext?.chapterKey || '',
+              args: { book, target, message, resetSession, editorContext },
+            })
+          : false;
       activeRun = null;
-      setStatus({ running: false, stage: 'error', message: err?.message || String(err), book, chapterKey: '' });
+      setStatus({
+        running: false,
+        stage: 'error',
+        message: quotaHit ? '反重力额度已耗尽，可一键交接至双 Web 模式' : err?.message || String(err),
+        book,
+        chapterKey: '',
+      });
       throw err;
     }
   }
@@ -2201,6 +2259,37 @@ export function createRelayOrchestrator({
 
     const abortController = new AbortController();
     activeRun = { id: `imp_${Date.now()}`, abortController, book, chapterKey };
+
+    if (state.editorEngine === 'gemini_web') {
+      let bookTitle = book;
+      try {
+        const cfg = readBookConfig(repoPath, book);
+        if (cfg?.title) bookTitle = cfg.title;
+      } catch {
+        // ignore
+      }
+      const openFresh = Boolean(pendingEditorWebBrief);
+      const fullPrompt = pendingEditorWebBrief
+        ? buildEditorWebOnboardingPrompt({ brief: pendingEditorWebBrief, bookTitle, nextTaskPrompt: prompt })
+        : prompt;
+      pendingEditorWebBrief = '';
+      activeRun.editorWebPending = { kind: 'impact', book, chapterKey, editCount: diff.count, prompt: fullPrompt };
+      broadcast('editor-web-fill', {
+        prompt: fullPrompt,
+        autoSend: Boolean(state.autoRelay),
+        openFreshChat: openFresh,
+        kind: 'impact',
+      });
+      setStatus({
+        running: true,
+        stage: 'waiting_editor_web',
+        message: '已将改章影响排查发往 Gemini 编审网页，等待分析结果…',
+        book,
+        chapterKey,
+      });
+      return { ok: true, paused: true, stage: 'waiting_editor_web', editCount: diff.count };
+    }
+
     try {
       const info = getActiveSessionInfo(book, 'antigravity');
       const streamId = `stream_imp_${Date.now()}`;
@@ -2229,16 +2318,16 @@ export function createRelayOrchestrator({
       return { ok: true, message: msg, biblePatch, editCount: diff.count };
     } catch (err) {
       const quotaHit = handleAgyFailure(err, {
-        kind: 'start_relay',
+        kind: 'analyze_impact',
         book,
         chapterKey,
-        args: { book, chapterKey, userRequest, cleanChat, targetWords, templateMode, quotaMode, selectedCharacterIds, pov, hardState, infoBoundary, editorContext },
+        args: { book, editorContext },
       });
       activeRun = null;
       setStatus({
         running: false,
         stage: 'error',
-        message: quotaHit ? '反重力额度已耗尽，可一键交接至 Gemini 网页编审或 DeepSeek 接管' : err?.message || String(err),
+        message: quotaHit ? '反重力额度已耗尽，可一键交接至双 Web 模式（Gemini 编审网页）' : err?.message || String(err),
         book,
         chapterKey,
       });
@@ -2418,6 +2507,19 @@ export function createRelayOrchestrator({
       return { ok: true, kind: 'verify', verdict: 'NEEDS_FIX', diff };
     }
 
+    if (pending.kind === 'impact') {
+      const patchText = extractTag(cleanReply, 'BIBLE_PATCH');
+      const biblePatch = patchText ? { chapterKey: targetChapter, patch: patchText } : null;
+      appendChat(targetBook, 'antigravity', makeMsg('assistant', cleanReply, {
+        kind: 'impact_report',
+        engine: 'gemini_web',
+        ...(biblePatch ? { biblePatch } : {}),
+      }));
+      activeRun = null;
+      setStatus({ running: false, stage: 'done', message: `编审网页联动排查完成（${pending.editCount || 0} 处修改）`, book: targetBook, chapterKey: targetChapter });
+      return { ok: true, kind: 'impact', biblePatch, editCount: pending.editCount || 0 };
+    }
+
     appendChat(targetBook, 'antigravity', makeMsg('assistant', cleanReply, { kind: pending.kind || 'direct', engine: 'gemini_web' }));
     activeRun = null;
     setStatus({ running: false, stage: 'done', message: '编审网页已确认回复', book: targetBook, chapterKey: targetChapter });
@@ -2492,7 +2594,11 @@ export function createRelayOrchestrator({
       // ignore if book dir is read-only
     }
 
-    updateState((s) => ({ ...s, editorEngine: targetEngine }));
+    updateState((s) => ({
+      ...s,
+      editorEngine: targetEngine,
+      ...(targetEngine === 'gemini_web' && s.geminiMode === 'agy_clean' ? { geminiMode: 'web' } : {}),
+    }));
 
     let bookTitle = targetBook;
     try {
@@ -2533,6 +2639,18 @@ export function createRelayOrchestrator({
         }
         if (taskToResume.kind === 'start_relay' && taskToResume.args) {
           startDraftRelay(taskToResume.args).catch(() => {});
+          return { ok: true, ...briefResult, targetEngine, resumed: true, resumedKind: taskToResume.kind };
+        }
+        if (taskToResume.kind === 'verify_review' && taskToResume.args) {
+          submitUserReview(taskToResume.args).catch(() => {});
+          return { ok: true, ...briefResult, targetEngine, resumed: true, resumedKind: taskToResume.kind };
+        }
+        if (taskToResume.kind === 'analyze_impact' && taskToResume.args) {
+          analyzeEditImpact(taskToResume.args).catch(() => {});
+          return { ok: true, ...briefResult, targetEngine, resumed: true, resumedKind: taskToResume.kind };
+        }
+        if (taskToResume.kind === 'direct_chat' && taskToResume.args) {
+          sendDirectChat(taskToResume.args).catch(() => {});
           return { ok: true, ...briefResult, targetEngine, resumed: true, resumedKind: taskToResume.kind };
         }
       }

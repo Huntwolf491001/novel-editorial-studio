@@ -7,7 +7,7 @@ import { test } from 'node:test';
 const tmpDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'novel-handoff-data-'));
 process.env.NOVEL_STUDIO_DATA_DIR = tmpDataDir;
 
-const { sanitizeStateForPublic, updateState } = await import('../backend/state.mjs');
+const { loadState, sanitizeStateForPublic, updateState } = await import('../backend/state.mjs');
 const { isQuotaExhaustedError } = await import('../backend/agy.mjs');
 const { normalizeDeepseekBaseUrl } = await import('../backend/deepseek.mjs');
 const { buildLocalWriterPrompt, numberParagraphs, parsePatchResponse } = await import('../backend/patch.mjs');
@@ -173,4 +173,35 @@ test('relay emits agy-quota-exhausted and executeHandoff switches to gemini_web 
   assert.equal(ho.ok, true);
   assert.equal(ho.usedDeepseek, true);
   assert.ok(events.some((e) => e.name === 'editor-web-fill' && e.payload.openFreshChat === true));
+
+  // Dual-Web handoff also switches writer geminiMode away from agy_clean
+  updateState((s) => ({ ...s, editorEngine: 'antigravity', geminiMode: 'agy_clean' }));
+  await relay.executeHandoff({
+    book: 'demo_book',
+    chapterKey: 'ch01',
+    targetEngine: 'gemini_web',
+    resumeInterrupted: false,
+  });
+  assert.equal(loadState().editorEngine, 'gemini_web');
+  assert.equal(loadState().geminiMode, 'web');
+
+  // analyzeEditImpact in gemini_web mode routes to editor-web-fill & resumes BIBLE_PATCH
+  const impactRes = await relay.analyzeEditImpact({
+    book: 'demo_book',
+    editorContext: {
+      relPath: 'drafts/ch01.md',
+      chapterKey: 'ch01',
+      baselineContent: '旧句子。',
+      content: '新句子，主角左臂受伤。',
+    },
+  });
+  assert.equal(impactRes.paused, true);
+  assert.equal(impactRes.stage, 'waiting_editor_web');
+  const resumedImpact = await relay.resumeFromEditorWeb({
+    book: 'demo_book',
+    chapterKey: 'ch01',
+    text: '分析完成。\n<BIBLE_PATCH>### ch01 更新\n- 主角左臂受伤</BIBLE_PATCH>',
+  });
+  assert.equal(resumedImpact.kind, 'impact');
+  assert.ok(resumedImpact.biblePatch?.patch.includes('主角左臂受伤'));
 });
