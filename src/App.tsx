@@ -12,6 +12,7 @@ import type {
   VolumeDef,
 } from './types/studio';
 import { studio } from './lib/transport';
+import { applyStudioTheme } from './lib/theme';
 import type { ChapterNode } from './lib/volumes';
 import { TopBar } from './components/TopBar';
 import { LeftChapterSidebar } from './components/LeftChapterSidebar';
@@ -32,6 +33,7 @@ import { VolumeManagerModal } from './components/VolumeManagerModal';
 import { ImportManuscriptModal } from './components/ImportManuscriptModal';
 import { SplitChapterModal } from './components/SplitChapterModal';
 import { FinalizeTitleModal } from './components/FinalizeTitleModal';
+import { BookPacksModal } from './components/BookPacksModal';
 
 const CJK_RE = /[\u4e00-\u9fff]/g;
 function countCjk(text: string) {
@@ -116,6 +118,7 @@ export default function App() {
   // Modals & signals
   const [showSettings, setShowSettings] = useState(false);
   const [showNewBook, setShowNewBook] = useState(false);
+  const [showBookPacks, setShowBookPacks] = useState(false);
   const [showKbModal, setShowKbModal] = useState(false);
   const [showVolumeModal, setShowVolumeModal] = useState(false);
   const [showImportModal, setShowImportModal] = useState(false);
@@ -199,9 +202,19 @@ export default function App() {
     [syncEditorContext, activeRelPath, activeChapterKey, isFinal, isDoc, dirty, content, baselineContent]
   );
 
-  const applyTheme = useCallback((t: 'light' | 'dark') => {
-    document.documentElement.setAttribute('data-theme', t);
-  }, []);
+  const applyTheme = useCallback(
+    (t: 'light' | 'dark', extra?: { accentPreset?: string; accentCustomHex?: string; surfaceStyle?: string; reducedMotion?: boolean }) => {
+      const s = bootRef.current?.state;
+      applyStudioTheme({
+        theme: t,
+        accentPreset: extra?.accentPreset ?? s?.accentPreset ?? 'apple_blue',
+        accentCustomHex: extra?.accentCustomHex ?? s?.accentCustomHex ?? '#0071e3',
+        surfaceStyle: extra?.surfaceStyle ?? s?.surfaceStyle ?? 'apple',
+        reducedMotion: extra?.reducedMotion ?? s?.reducedMotion ?? false,
+      });
+    },
+    []
+  );
 
   // Unsaved-changes beforeunload guard (Electron intercepts via will-prevent-unload)
   useEffect(() => {
@@ -294,7 +307,12 @@ export default function App() {
           setRightWidth(data.state.layoutPrefs.rightWidth || 430);
         }
         if (data.relayStatus) setRelayStatus(data.relayStatus);
-        applyTheme(data.state.theme || 'light');
+        applyTheme(data.state.theme || 'light', {
+          accentPreset: data.state.accentPreset,
+          accentCustomHex: data.state.accentCustomHex,
+          surfaceStyle: data.state.surfaceStyle,
+          reducedMotion: data.state.reducedMotion,
+        });
         if (openDefault && data.activeBook) {
           const defaultFile =
             data.chapters[0]?.defaultFile ||
@@ -1041,19 +1059,67 @@ export default function App() {
       <TopBar
         books={boot.books}
         activeBook={boot.activeBook}
+        activePacksCount={(boot.bookConfig?.packs || []).length}
+        activeStylePack={(boot.stylePacks || []).find((s) => s.name === boot.bookConfig?.style_pack) || null}
         onSelectBook={handleSelectBook}
         onNewBook={() => setShowNewBook(true)}
+        onOpenBookPacks={() => setShowBookPacks(true)}
         kbMountedCount={boot.knowledge?.activeSummary.mountedGlobalCount || 0}
         kbDocCount={boot.knowledge?.activeSummary.totalDocs || 0}
         onOpenKnowledge={() => setShowKbModal(true)}
+        onOpenImport={() => setShowImportModal(true)}
+        onOpenVolumes={() => setShowVolumeModal(true)}
+        onOpenAudit={() => setShowAudit(true)}
+        onNewChapter={() => handleNewChapter(null)}
+        onRenameChapter={
+          activeRelPath && !isDoc
+            ? () =>
+                handleRenameFile({
+                  name: activeRelPath.split('/').pop() || activeRelPath,
+                  relPath: activeRelPath,
+                  group: isFinal ? 'final' : 'draft',
+                  chapterKey: activeChapterKey,
+                  bytes: 0,
+                  mtimeMs: 0,
+                })
+            : undefined
+        }
+        onOpenFind={() => setFindOpenSignal((n) => n + 1)}
+        onSplitChapter={() => setSplitCursorOffset(0)}
+        onNormalize={handleNormalize}
+        onOpenDiff={() => setDiffModal({})}
+        onOpenSnapshots={() => setShowSnapshots(true)}
+        onCopyCodeblock={handleCopyCodeblock}
+        onToggleFont={async () => {
+          const next = boot.state.editorFont === 'serif' ? 'sans' : 'serif';
+          const res = await studio.updateSettings({ editorFont: next });
+          setBoot(res.bootstrap);
+        }}
+        onFontSizeDelta={async (delta) => {
+          const next = Math.min(26, Math.max(12, (boot.state.editorFontSize || 16) + delta));
+          const res = await studio.updateSettings({ editorFontSize: next });
+          setBoot(res.bootstrap);
+        }}
         activeChapterLabel={activeChapterLabel}
         isFinal={isFinal}
         cjkChars={cjkChars}
         theme={boot.state.theme}
+        accentPreset={boot.state.accentPreset || 'apple_blue'}
+        surfaceStyle={boot.state.surfaceStyle || 'apple'}
         onToggleTheme={async () => {
           const next = boot.state.theme === 'light' ? 'dark' : 'light';
           applyTheme(next);
           const res = await studio.updateSettings({ theme: next });
+          setBoot(res.bootstrap);
+        }}
+        onQuickAccent={async (presetId) => {
+          applyTheme(boot.state.theme, { accentPreset: presetId });
+          const res = await studio.updateSettings({ accentPreset: presetId });
+          setBoot(res.bootstrap);
+        }}
+        onQuickSurface={async (sf) => {
+          applyTheme(boot.state.theme, { surfaceStyle: sf });
+          const res = await studio.updateSettings({ surfaceStyle: sf });
           setBoot(res.bootstrap);
         }}
         showLeft={showLeft}
@@ -1634,6 +1700,34 @@ export default function App() {
           bridge={boot.bridge}
           onClose={() => setShowSettings(false)}
           onSaved={() => refreshBootstrap(false)}
+          onToast={showToast}
+        />
+      )}
+
+      {showBookPacks && boot.bookConfig && (
+        <BookPacksModal
+          book={boot.activeBook}
+          bookConfig={boot.bookConfig}
+          packs={boot.packs}
+          stylePacks={boot.stylePacks || []}
+          globalKbs={boot.knowledge?.globalKbs || []}
+          mountedKbSlugs={boot.knowledge?.mountedSlugs || []}
+          onSaved={(res) => {
+            setBoot((prev) =>
+              prev
+                ? {
+                    ...prev,
+                    bookConfig: res.config,
+                    promptContext: res.promptContext ?? prev.promptContext,
+                    knowledge: res.knowledge ?? prev.knowledge,
+                    books: prev.books.map((b) =>
+                      b.slug === boot.activeBook ? { ...b, packs: res.config.packs, platform: res.config.platform } : b
+                    ),
+                  }
+                : prev
+            );
+          }}
+          onClose={() => setShowBookPacks(false)}
           onToast={showToast}
         />
       )}

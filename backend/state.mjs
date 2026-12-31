@@ -81,6 +81,10 @@ export function createDefaultState() {
     activeBook: '',
     quotaMode: 'mode1',
     theme: 'light',
+    accentPreset: 'apple_blue',
+    accentCustomHex: '#0071e3',
+    surfaceStyle: 'apple',
+    reducedMotion: false,
     editorFont: 'serif',
     editorFontSize: 16,
     editorLineHeight: 1.95,
@@ -131,6 +135,10 @@ function readRawState() {
       },
       editorFontSize: Math.min(26, Math.max(12, Number(parsed.editorFontSize ?? def.editorFontSize))),
       editorLineHeight: Math.min(2.6, Math.max(1.3, Number(parsed.editorLineHeight ?? def.editorLineHeight))),
+      accentPreset: typeof parsed.accentPreset === 'string' && parsed.accentPreset ? parsed.accentPreset : def.accentPreset,
+      accentCustomHex: typeof parsed.accentCustomHex === 'string' && /^#[0-9a-fA-F]{6}$/.test(parsed.accentCustomHex) ? parsed.accentCustomHex : def.accentCustomHex,
+      surfaceStyle: ['apple', 'paper', 'tinted'].includes(parsed.surfaceStyle) ? parsed.surfaceStyle : def.surfaceStyle,
+      reducedMotion: Boolean(parsed.reducedMotion),
       quickPrompts: Array.isArray(parsed.quickPrompts)
         ? parsed.quickPrompts.filter((q) => q && q.label && q.prompt)
         : [],

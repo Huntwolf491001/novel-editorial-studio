@@ -389,6 +389,30 @@ class StudioTransport {
     return this.callHttp('/api/book-config', { method: 'POST', body: JSON.stringify({ book, config }) });
   }
 
+  async updateBookPacks(payload: {
+    book: string;
+    packs: string[];
+    stylePack?: string;
+    knowledgeBases?: string[];
+    platform?: string;
+    writerModel?: string;
+    requiredNames?: string[];
+    requiredTerms?: string[];
+    appendMissingScaffolding?: boolean;
+  }): Promise<{
+    ok: boolean;
+    config: BookConfig;
+    appendedSections: string[];
+    appendedFields: string[];
+    promptContext?: BootstrapData['promptContext'];
+    knowledge?: BookKnowledgeOverview;
+  }> {
+    return this.callHttp('/api/book-config/update-packs', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  }
+
   async updateSettings(payload: Record<string, unknown>) {
     if (IS_MCP) return this.callMcp<{ ok: boolean; bootstrap: BootstrapData }>('studio_app_update_settings', payload);
     return this.callHttp<{ ok: boolean; bootstrap: BootstrapData }>('/api/settings', {

@@ -360,6 +360,10 @@ export interface StudioState {
   activeBook: string;
   quotaMode: 'mode1' | 'mode2';
   theme: 'light' | 'dark';
+  accentPreset?: string;
+  accentCustomHex?: string;
+  surfaceStyle?: 'apple' | 'paper' | 'tinted';
+  reducedMotion?: boolean;
   editorFont: 'sans' | 'serif';
   editorFontSize: number;
   editorLineHeight: number;

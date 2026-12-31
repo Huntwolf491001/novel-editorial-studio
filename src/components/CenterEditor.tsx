@@ -15,6 +15,7 @@ import {
   Lock,
   Maximize2,
   Minimize2,
+  MoreHorizontal,
   Pencil,
   RefreshCw,
   RotateCcw,
@@ -130,8 +131,19 @@ export function CenterEditor({
   const [unlockedFinal, setUnlockedFinal] = useState(false);
   const [wide, setWide] = useState(false);
   const [showPrescan, setShowPrescan] = useState(false);
+  const [showMoreMenu, setShowMoreMenu] = useState(false);
+  const moreMenuRef = useRef<HTMLDivElement | null>(null);
   const [beforeRelPath, setBeforeRelPath] = useState('');
   const [editingHunkId, setEditingHunkId] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!showMoreMenu) return;
+    const onDown = (e: MouseEvent) => {
+      if (moreMenuRef.current && !moreMenuRef.current.contains(e.target as Node)) setShowMoreMenu(false);
+    };
+    window.addEventListener('mousedown', onDown);
+    return () => window.removeEventListener('mousedown', onDown);
+  }, [showMoreMenu]);
 
   // Find & Replace
   const [showFind, setShowFind] = useState(false);
@@ -502,14 +514,14 @@ export function CenterEditor({
 
         <div style={{ flex: 1 }} />
 
-        {!isDoc && relPath && (
+        {!isDoc && relPath && cjkChars > 5800 && (
           <button
-            className={`btn btn-sm ${cjkChars > 5800 ? '' : 'btn-ghost'}`}
-            style={cjkChars > 5800 ? { borderColor: 'var(--warn)', color: 'var(--warn)' } : undefined}
+            className="btn btn-sm"
+            style={{ borderColor: 'var(--warn)', color: 'var(--warn)' }}
             onClick={() => onOpenChunks(textareaRef.current?.selectionStart ?? 0)}
-            title="一键将本章拆分为多个独立文件（支持均分 / 按 4,500 字 / 按光标位置）"
+            title="本章偏长，点击一键拆分"
           >
-            <Scissors size={12} /> {cjkChars > 5800 ? '分块' : ''}
+            <Scissors size={12} /> 分块
           </button>
         )}
 
@@ -524,34 +536,11 @@ export function CenterEditor({
           >
             <Activity size={12} />
             <span>
-              {alertCounts ? `预检 ${alertCounts.red}红 ${alertCounts.yellow}黄` : '预检'}
+              {alertCounts ? `${alertCounts.red}红 ${alertCounts.yellow}黄` : '预检'}
             </span>
           </button>
         )}
 
-        <button className="btn btn-ghost btn-sm" onClick={() => { setShowFind((v) => !v); setTimeout(() => findInputRef.current?.focus(), 0); }} title="查找/替换 (Ctrl+F / Ctrl+H)">
-          <Search size={13} />
-        </button>
-        <button className="btn btn-ghost btn-sm" onClick={onOpenDiff} disabled={!relPath} title="与其他版本对比">
-          <GitCompare size={13} />
-        </button>
-        <button className="btn btn-ghost btn-sm" onClick={onOpenSnapshots} disabled={!relPath} title="本地快照备份与恢复">
-          <Camera size={13} />
-        </button>
-        <button className="btn btn-ghost btn-sm" onClick={() => onChangeFontSize(Math.max(12, editorFontSize - 1))} title="缩小字号">A-</button>
-        <button className="btn btn-ghost btn-sm" onClick={() => onChangeFontSize(Math.min(26, editorFontSize + 1))} title="放大字号">A+</button>
-        <button className="btn btn-ghost btn-sm" onClick={onToggleFont} title="切换衬线/黑体">
-          {editorFont === 'serif' ? '衬' : '黑'}
-        </button>
-        <button className="btn btn-ghost btn-sm" onClick={() => setWide((v) => !v)} title="切换居中阅读/宽屏">
-          {wide ? <Minimize2 size={13} /> : <Maximize2 size={13} />}
-        </button>
-        <button className="btn btn-ghost btn-sm" disabled={readOnly} onClick={onNormalize} title="一键规范排版（段间空一行）">
-          <AlignLeft size={13} />
-        </button>
-        <button className="btn btn-ghost btn-sm" onClick={onCopyCodeblock} title="复制为 text 代码块">
-          <ClipboardCopy size={13} />
-        </button>
         <button className="btn btn-sm" onClick={onSave} disabled={!dirty || readOnly} title="保存 (Ctrl+S)">
           <Save size={12} /> {dirty ? '保存*' : '已存'}
         </button>
@@ -577,6 +566,64 @@ export function CenterEditor({
             <Check size={13} /> {verifying ? '终审中…' : '完成审查'}
           </button>
         )}
+
+        {/* Minimal overflow menu for secondary editor tools */}
+        <div className="menubar-group" ref={moreMenuRef}>
+          <button
+            className="btn btn-ghost btn-sm"
+            onClick={() => setShowMoreMenu((v) => !v)}
+            title="更多编辑工具"
+          >
+            <MoreHorizontal size={15} />
+          </button>
+          {showMoreMenu && (
+            <div className="menubar-dropdown right" style={{ minWidth: 196 }}>
+              <button
+                className="menubar-item"
+                onClick={() => {
+                  setShowMoreMenu(false);
+                  setShowFind((v) => !v);
+                  setTimeout(() => findInputRef.current?.focus(), 0);
+                }}
+              >
+                <span className="menubar-icon"><Search size={13} /></span>
+                <span className="menubar-label">查找与替换</span>
+                <span className="menubar-kbd">Ctrl+F</span>
+              </button>
+              <button className="menubar-item" disabled={!relPath} onClick={() => { setShowMoreMenu(false); onOpenDiff(); }}>
+                <span className="menubar-icon"><GitCompare size={13} /></span>
+                <span className="menubar-label">版本对比…</span>
+              </button>
+              <button className="menubar-item" disabled={!relPath} onClick={() => { setShowMoreMenu(false); onOpenSnapshots(); }}>
+                <span className="menubar-icon"><Camera size={13} /></span>
+                <span className="menubar-label">本地快照备份…</span>
+              </button>
+              {!isDoc && relPath && (
+                <button className="menubar-item" onClick={() => { setShowMoreMenu(false); onOpenChunks(textareaRef.current?.selectionStart ?? 0); }}>
+                  <span className="menubar-icon"><Scissors size={13} /></span>
+                  <span className="menubar-label">拆分章节分块…</span>
+                </button>
+              )}
+              <div className="menubar-sep" />
+              <button className="menubar-item" disabled={readOnly} onClick={() => { setShowMoreMenu(false); onNormalize(); }}>
+                <span className="menubar-icon"><AlignLeft size={13} /></span>
+                <span className="menubar-label">规范排版（段间空行）</span>
+              </button>
+              <button className="menubar-item" onClick={() => { setShowMoreMenu(false); onCopyCodeblock(); }}>
+                <span className="menubar-icon"><ClipboardCopy size={13} /></span>
+                <span className="menubar-label">复制为 text 代码块</span>
+              </button>
+              <div className="menubar-sep" />
+              <button className="menubar-item" onClick={() => { setShowMoreMenu(false); setWide((v) => !v); }}>
+                <span className="menubar-icon">{wide ? <Minimize2 size={13} /> : <Maximize2 size={13} />}</span>
+                <span className="menubar-label">{wide ? '居中阅读宽度' : '铺满宽屏编辑'}</span>
+              </button>
+              <button className="menubar-item" onClick={() => { setShowMoreMenu(false); onToggleFont(); }}>
+                <span className="menubar-label">切换字体（{editorFont === 'serif' ? '衬线 → 黑体' : '黑体 → 衬线'}）</span>
+              </button>
+            </div>
+          )}
+        </div>
       </div>
 
       {assetKind === 'outline' && (

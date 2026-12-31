@@ -8,7 +8,7 @@ const tmpStateDir = fs.mkdtempSync(path.join(os.tmpdir(), 'novel-cocreate-state-
 process.env.NOVEL_STUDIO_DATA_DIR = tmpStateDir;
 
 const { materializeBookBlueprint, runCocreateTurn } = await import('../backend/cocreate.mjs');
-const { listPacks, listStylePacks, resolveBookPackBundle } = await import('../backend/packs.mjs');
+const { listPacks, listStylePacks, resolveBookPackBundle, updateBookPacksAndConfig } = await import('../backend/packs.mjs');
 const { DEFAULT_REPO_PATH } = await import('../backend/paths.mjs');
 const { readBookMemory } = await import('../backend/memory.mjs');
 
@@ -91,6 +91,28 @@ test('3-tier packs, style micro-samples, strict audit separation, and 4-step co-
     const mem = readBookMemory(tmpRepo, 'cocreate_demo');
     assert.equal(mem.currentLocation, '旧物铺');
     assert.equal(mem.foreshadowing[0].id, 'F01');
+
+    // Update existing book's packs & style pack losslessly (append missing scaffolding only)
+    const up1 = updateBookPacksAndConfig(tmpRepo, 'cocreate_demo', {
+      packs: ['furry_beastfolk', 'bl_dual_lead', 'tomato_webnovel'],
+      stylePack: 'crisp_realist',
+      requiredNames: ['阿林', '陆哥'],
+      appendMissingScaffolding: true,
+    });
+    assert.equal(up1.ok, true);
+    assert.equal(up1.config.style_pack, 'crisp_realist');
+    assert.ok(up1.appendedSections.includes('物种生理与日常器物适配表'));
+    const bibleAfter = fs.readFileSync(path.join(tmpRepo, 'books', 'cocreate_demo', 'story_bible.md'), 'utf-8');
+    assert.ok(bibleAfter.includes('追查旧钟楼失窃案'), 'must preserve existing story_bible content');
+    assert.ok(bibleAfter.includes('物种生理与日常器物适配表'));
+
+    // Repeat call should NOT duplicate appended section
+    const up2 = updateBookPacksAndConfig(tmpRepo, 'cocreate_demo', {
+      packs: ['furry_beastfolk', 'bl_dual_lead', 'tomato_webnovel'],
+      stylePack: 'crisp_realist',
+      appendMissingScaffolding: true,
+    });
+    assert.equal(up2.appendedSections.length, 0);
   } finally {
     fs.rmSync(tmpRepo, { recursive: true, force: true });
   }

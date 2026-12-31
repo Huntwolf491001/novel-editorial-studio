@@ -68,6 +68,7 @@ import {
   renderMemoryMarkdown,
   saveBookMemory,
 } from './memory.mjs';
+import { updateBookPacksAndConfig } from './packs.mjs';
 import { PROJECT_ROOT } from './paths.mjs';
 import { createRelayOrchestrator } from './relay.mjs';
 import { readVolumeConfig, saveVolumeConfig } from './volumes.mjs';
@@ -1289,6 +1290,16 @@ export function createStudioHttpServer({
           return;
         }
 
+        if (pathname === '/api/book-config/update-packs' && method === 'POST') {
+          const body = await readJsonBody(req);
+          const slug = body.book || state.activeBook;
+          const resUp = updateBookPacksAndConfig(repoPath, slug, body);
+          const promptContext = getPromptContext(repoPath, slug, resUp.config);
+          const knowledge = getBookKnowledgeOverview(repoPath, slug);
+          sendJson(res, 200, { ...resUp, promptContext, knowledge });
+          return;
+        }
+
         if (pathname === '/api/prescan' && method === 'POST') {
           const body = await readJsonBody(req);
           const slug = body.book || state.activeBook;
@@ -1399,6 +1410,12 @@ export function createStudioHttpServer({
             if (typeof body.activeBook === 'string') s.activeBook = body.activeBook;
             if (body.quotaMode === 'mode1' || body.quotaMode === 'mode2') s.quotaMode = body.quotaMode;
             if (body.theme === 'light' || body.theme === 'dark') s.theme = body.theme;
+            if (typeof body.accentPreset === 'string' && body.accentPreset.trim()) s.accentPreset = body.accentPreset.trim();
+            if (typeof body.accentCustomHex === 'string' && /^#[0-9a-fA-F]{6}$/.test(body.accentCustomHex.trim())) {
+              s.accentCustomHex = body.accentCustomHex.trim().toLowerCase();
+            }
+            if (['apple', 'paper', 'tinted'].includes(body.surfaceStyle)) s.surfaceStyle = body.surfaceStyle;
+            if (typeof body.reducedMotion === 'boolean') s.reducedMotion = body.reducedMotion;
             if (body.editorFont === 'sans' || body.editorFont === 'serif') s.editorFont = body.editorFont;
             if (typeof body.editorFontSize === 'number') s.editorFontSize = Math.min(26, Math.max(12, body.editorFontSize));
             if (typeof body.editorLineHeight === 'number') s.editorLineHeight = Math.min(2.6, Math.max(1.3, body.editorLineHeight));

@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import type { AgyStatus, GeminiNetDiag, SidebarPrefs, StudioState } from '../types/studio';
 import { buildModelOptions } from '../lib/models';
+import { ACCENT_PRESETS, applyStudioTheme, SURFACE_OPTIONS, type SurfaceStyleId } from '../lib/theme';
 import { IS_MCP, studio } from '../lib/transport';
 
 interface SettingsModalProps {
@@ -150,9 +151,18 @@ export function SettingsModal({ state, agyStatus, bridge, onClose, onSaved, onTo
   const [quotaMode, setQuotaMode] = useState<'mode1' | 'mode2'>(state.quotaMode || 'mode1');
 
   const [theme, setTheme] = useState<'light' | 'dark'>(state.theme || 'light');
+  const [accentPreset, setAccentPreset] = useState<string>(state.accentPreset || 'apple_blue');
+  const [accentCustomHex, setAccentCustomHex] = useState<string>(state.accentCustomHex || '#0071e3');
+  const [surfaceStyle, setSurfaceStyle] = useState<SurfaceStyleId>(state.surfaceStyle || 'apple');
+  const [reducedMotion, setReducedMotion] = useState<boolean>(Boolean(state.reducedMotion));
   const [editorFont, setEditorFont] = useState<'sans' | 'serif'>(state.editorFont || 'serif');
   const [editorFontSize, setEditorFontSize] = useState(state.editorFontSize || 16);
   const [editorLineHeight, setEditorLineHeight] = useState(state.editorLineHeight || 1.95);
+
+  // Live-preview appearance changes immediately
+  useEffect(() => {
+    applyStudioTheme({ theme, accentPreset, accentCustomHex, surfaceStyle, reducedMotion });
+  }, [theme, accentPreset, accentCustomHex, surfaceStyle, reducedMotion]);
 
   const [agyPath, setAgyPath] = useState(state.agyPath || '');
   const [agyModel, setAgyModel] = useState(state.agyModel || 'gemini-pro-orchestrator-neon');
@@ -212,6 +222,10 @@ export function SettingsModal({ state, agyStatus, bridge, onClose, onSaved, onTo
         directFileEdit,
         quotaMode,
         theme,
+        accentPreset,
+        accentCustomHex,
+        surfaceStyle,
+        reducedMotion,
         editorFont,
         editorFontSize,
         editorLineHeight,
@@ -516,15 +530,78 @@ export function SettingsModal({ state, agyStatus, bridge, onClose, onSaved, onTo
             {activeTab === 'appearance' && (
               <>
                 <div className="card">
-                  <div className="card-title">界面与阅读排版</div>
-                  <div className="form-grid" style={{ marginBottom: 12 }}>
+                  <div className="card-title">主题模式与自定义颜色风格（深浅色自动适配）</div>
+                  <div className="form-grid" style={{ marginBottom: 14 }}>
                     <div>
-                      <label className="field-label">主题风格</label>
+                      <label className="field-label">外观模式</label>
                       <div className="effort-pills">
-                        <button className={`effort-pill ${theme === 'light' ? 'active' : ''}`} onClick={() => setTheme('light')}>浅色宣纸</button>
-                        <button className={`effort-pill ${theme === 'dark' ? 'active' : ''}`} onClick={() => setTheme('dark')}>深色墨夜</button>
+                        <button className={`effort-pill ${theme === 'light' ? 'active' : ''}`} onClick={() => setTheme('light')}>浅色</button>
+                        <button className={`effort-pill ${theme === 'dark' ? 'active' : ''}`} onClick={() => setTheme('dark')}>深色</button>
                       </div>
                     </div>
+                    <div>
+                      <label className="field-label">画布底色风格</label>
+                      <div className="effort-pills">
+                        {SURFACE_OPTIONS.map((sf) => (
+                          <button
+                            key={sf.id}
+                            className={`effort-pill ${surfaceStyle === sf.id ? 'active' : ''}`}
+                            onClick={() => setSurfaceStyle(sf.id)}
+                            title={sf.desc}
+                          >
+                            {sf.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div style={{ marginBottom: 12 }}>
+                    <label className="field-label">主题强调色（切换深浅色自动校准高对比度）</label>
+                    <div className="swatch-row" style={{ padding: '4px 0' }}>
+                      {ACCENT_PRESETS.map((p) => (
+                        <button
+                          key={p.id}
+                          className={`swatch-btn lg ${accentPreset === p.id ? 'active' : ''}`}
+                          style={{ background: theme === 'dark' ? p.dark : p.light }}
+                          title={p.label}
+                          onClick={() => setAccentPreset(p.id)}
+                        />
+                      ))}
+                      <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6, marginLeft: 4 }}>
+                        <input
+                          type="color"
+                          value={/^#[0-9a-fA-F]{6}$/.test(accentCustomHex) ? accentCustomHex : '#0071e3'}
+                          onChange={(e) => {
+                            setAccentCustomHex(e.target.value);
+                            setAccentPreset('custom');
+                          }}
+                          title="自定义任意强调色"
+                          style={{ width: 28, height: 28, border: 'none', background: 'transparent', cursor: 'pointer', padding: 0 }}
+                        />
+                        <input
+                          className="input"
+                          style={{ width: 88, fontFamily: 'var(--font-mono)', fontSize: 11.5, padding: '4px 6px' }}
+                          value={accentCustomHex}
+                          onChange={(e) => {
+                            const v = e.target.value;
+                            setAccentCustomHex(v);
+                            if (/^#[0-9a-fA-F]{6}$/.test(v)) setAccentPreset('custom');
+                          }}
+                        />
+                      </div>
+                    </div>
+                  </div>
+
+                  <label style={{ display: 'flex', alignItems: 'center', gap: 7, fontSize: 12, cursor: 'pointer' }}>
+                    <input type="checkbox" checked={reducedMotion} onChange={(e) => setReducedMotion(e.target.checked)} />
+                    <span>减弱动态效果（关闭弹窗与菜单弹性微动效）</span>
+                  </label>
+                </div>
+
+                <div className="card">
+                  <div className="card-title">阅读排版</div>
+                  <div className="form-grid">
                     <div>
                       <label className="field-label">正文字体</label>
                       <div className="effort-pills">
@@ -532,6 +609,7 @@ export function SettingsModal({ state, agyStatus, bridge, onClose, onSaved, onTo
                         <button className={`effort-pill ${editorFont === 'sans' ? 'active' : ''}`} onClick={() => setEditorFont('sans')}>现代黑体</button>
                       </div>
                     </div>
+                    <div />
                     <div>
                       <label className="field-label">字号 ({editorFontSize}px)</label>
                       <input type="range" min={12} max={24} value={editorFontSize} onChange={(e) => setEditorFontSize(Number(e.target.value))} style={{ width: '100%' }} />
