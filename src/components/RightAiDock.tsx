@@ -9,6 +9,7 @@ import {
   FolderInput,
   Globe,
   Library,
+  MoreHorizontal,
   Pencil,
   Plus,
   RotateCw,
@@ -170,7 +171,10 @@ export const RightAiDock = forwardRef<RightAiDockHandle, RightAiDockProps>(funct
   const [webAutoWatch, setWebAutoWatch] = useState<'idle' | 'watching'>('idle');
   const [showQuotaPopover, setShowQuotaPopover] = useState(false);
   const [refreshingQuota, setRefreshingQuota] = useState(false);
+  const [webComposerOpen, setWebComposerOpen] = useState(false);
+  const [showWebMoreMenu, setShowWebMoreMenu] = useState(false);
   const quotaWrapRef = useRef<HTMLDivElement | null>(null);
+  const webMoreWrapRef = useRef<HTMLDivElement | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const webviewRef = useRef<any>(null);
   const initialWebUrlRef = useRef<string>('https://gemini.google.com/app');
@@ -187,6 +191,17 @@ export const RightAiDock = forwardRef<RightAiDockHandle, RightAiDockProps>(funct
   };
 
   useEffect(() => () => stopWebCompletionWatch(), []);
+
+  useEffect(() => {
+    if (!showWebMoreMenu) return;
+    const onDocDown = (e: MouseEvent) => {
+      if (webMoreWrapRef.current && !webMoreWrapRef.current.contains(e.target as Node)) {
+        setShowWebMoreMenu(false);
+      }
+    };
+    window.addEventListener('mousedown', onDocDown);
+    return () => window.removeEventListener('mousedown', onDocDown);
+  }, [showWebMoreMenu]);
 
   const startWebCompletionWatch = (baselineCount: number, baselineText: string) => {
     stopWebCompletionWatch();
@@ -733,73 +748,90 @@ export const RightAiDock = forwardRef<RightAiDockHandle, RightAiDockProps>(funct
             </div>
           </>
         ) : (
-          <>
-            <div style={{ display: 'flex', gap: 3 }}>
-              {(
-                [
-                  { id: 'agy_clean', label: '干净agy' },
-                  { id: 'api', label: 'API' },
-                  { id: 'web', label: '网页版' },
-                ] as const
-              ).map((m) => (
-                <button
-                  key={m.id}
-                  className={`filter-pill ${geminiMode === m.id ? 'active' : ''}`}
-                  style={{ padding: '1px 7px' }}
-                  onClick={() => onChangeGeminiMode(m.id)}
-                >
-                  {m.label}
-                </button>
-              ))}
-            </div>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 4, width: '100%', flexWrap: 'nowrap', minWidth: 0 }}>
+            <select
+              className="select"
+              style={{ width: 74, flexShrink: 0, fontSize: 11, padding: '2px 4px', height: 24 }}
+              value={geminiMode}
+              onChange={(e) => onChangeGeminiMode(e.target.value as 'agy_clean' | 'api' | 'web')}
+              title="切换 Gemini 接入模式"
+            >
+              <option value="agy_clean">干净agy</option>
+              <option value="api">API</option>
+              <option value="web">网页版</option>
+            </select>
             {geminiMode === 'web' && (
-              <div style={{ display: 'flex', gap: 3, flexWrap: 'wrap' }}>
-                <button
-                  className="btn btn-sm"
-                  style={{ padding: '2px 6px' }}
-                  onClick={() => studio.openGeminiWindow?.({ url: activeGm?.webUrl || webviewUrl, book: activeBook })}
-                  title="打开宽屏独立 Gemini 窗口浏览全部历史对话并一键连接到这里"
-                >
-                  <Globe size={11} /> 历史选窗
-                </button>
-                <button className="btn btn-ghost btn-sm" onClick={() => webviewRef.current?.goBack?.()} title="后退">
+              <div style={{ display: 'flex', alignItems: 'center', gap: 2, flexWrap: 'nowrap', marginLeft: 'auto', minWidth: 0 }}>
+                <button className="btn btn-ghost btn-sm" style={{ padding: '2px 4px' }} onClick={() => webviewRef.current?.goBack?.()} title="后退">
                   <ArrowLeft size={12} />
                 </button>
-                <button className="btn btn-ghost btn-sm" onClick={() => webviewRef.current?.reload?.()} title="刷新">
+                <button className="btn btn-ghost btn-sm" style={{ padding: '2px 4px' }} onClick={() => webviewRef.current?.reload?.()} title="刷新">
                   <RotateCw size={11} />
                 </button>
-                <button
-                  className="btn btn-ghost btn-sm"
-                  onClick={() => {
-                    setWebviewUrl('https://gemini.google.com/app');
-                    webviewRef.current?.loadURL?.('https://gemini.google.com/app').catch(() => {});
-                  }}
-                  title="新开干净对话（防 P6）"
-                >
-                  新页
-                </button>
-                <button className="btn btn-ghost btn-sm" onClick={handleBookmarkGeminiWeb} title="收藏当前网页对话 URL">
+                <button className="btn btn-ghost btn-sm" style={{ padding: '2px 4px' }} onClick={handleBookmarkGeminiWeb} title="收藏当前网页对话 URL">
                   <Star size={12} />
                 </button>
-                <button className="btn btn-sm" onClick={fillWebviewPromptBtn}>① 填</button>
-                <button className="btn btn-primary btn-sm" onClick={grabWebviewReplyAndResume}>② 抓回</button>
+                <button className="btn btn-sm" style={{ padding: '2px 6px', fontSize: 11 }} onClick={fillWebviewPromptBtn} title="填入最近 Prompt">① 填</button>
+                <button className="btn btn-primary btn-sm" style={{ padding: '2px 6px', fontSize: 11 }} onClick={grabWebviewReplyAndResume} title="抓取网页最新回复并回传反重力">② 抓回</button>
                 {webAutoWatch === 'watching' && (
                   <button
                     className="badge badge-accent"
-                    style={{ border: 'none', cursor: 'pointer', padding: '2px 7px', gap: 4 }}
+                    style={{ border: 'none', cursor: 'pointer', padding: '2px 6px', gap: 3 }}
                     onClick={stopWebCompletionWatch}
                     title="正在监听 Gemini 网页回复，完成后将自动回传（点击取消监听）"
                   >
                     <span className="dot dot-pulse" style={{ width: 6, height: 6 }} />
-                    自动监听中
+                    监听中
                   </button>
                 )}
-                <button className="btn btn-ghost btn-sm" onClick={() => studio.openExternal(webviewUrl)} title="外置浏览器打开">
-                  <ExternalLink size={12} />
-                </button>
+                <div ref={webMoreWrapRef} style={{ position: 'relative', flexShrink: 0 }}>
+                  <button
+                    className="btn btn-ghost btn-sm"
+                    style={{ padding: '2px 4px' }}
+                    onClick={() => setShowWebMoreMenu((v) => !v)}
+                    title="更多网页操作"
+                  >
+                    <MoreHorizontal size={13} />
+                  </button>
+                  {showWebMoreMenu && (
+                    <div className="menubar-dropdown right" style={{ minWidth: 160 }}>
+                      <button
+                        className="menubar-item"
+                        onClick={() => {
+                          setShowWebMoreMenu(false);
+                          studio.openGeminiWindow?.({ url: activeGm?.webUrl || webviewUrl, book: activeBook });
+                        }}
+                      >
+                        <Globe size={13} />
+                        <span>历史选窗</span>
+                      </button>
+                      <button
+                        className="menubar-item"
+                        onClick={() => {
+                          setShowWebMoreMenu(false);
+                          setWebviewUrl('https://gemini.google.com/app');
+                          webviewRef.current?.loadURL?.('https://gemini.google.com/app').catch(() => {});
+                        }}
+                      >
+                        <Plus size={13} />
+                        <span>新开干净页</span>
+                      </button>
+                      <button
+                        className="menubar-item"
+                        onClick={() => {
+                          setShowWebMoreMenu(false);
+                          studio.openExternal(webviewUrl);
+                        }}
+                      >
+                        <ExternalLink size={13} />
+                        <span>外置浏览器打开</span>
+                      </button>
+                    </div>
+                  )}
+                </div>
               </div>
             )}
-          </>
+          </div>
         )}
       </div>
 
@@ -901,7 +933,37 @@ export const RightAiDock = forwardRef<RightAiDockHandle, RightAiDockProps>(funct
       </div>
 
       {/* Bottom Composer with Collapsible Editorial Capsule */}
+      {tab === 'gemini' && geminiMode === 'web' && !webComposerOpen ? (
+        <div className="composer-collapsed-bar">
+          <button
+            className="md-mini-btn"
+            style={{ flex: 1, justifyContent: 'flex-start', color: 'var(--text-secondary)' }}
+            onClick={() => setWebComposerOpen(true)}
+            title="展开本地接力输入框（可一键发反重力生成 Prompt 并填入网页）"
+          >
+            <ChevronUp size={12} />
+            <span>展开接力输入框（自动接力起草 / 编审胶囊）</span>
+          </button>
+          {onOpenKnowledge && (
+            <button className="md-mini-btn" onClick={onOpenKnowledge} title="管理或挂载知识库">
+              <Library size={11} />
+            </button>
+          )}
+        </div>
+      ) : (
       <div className="composer">
+        {tab === 'gemini' && geminiMode === 'web' && (
+          <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: -2 }}>
+            <button
+              className="md-mini-btn"
+              onClick={() => setWebComposerOpen(false)}
+              title="收起输入框，给 Gemini 网页留出更多阅读空间"
+            >
+              <ChevronDown size={11} />
+              <span>收起</span>
+            </button>
+          </div>
+        )}
         {tab === 'antigravity' && liveEditorSummary.relPath && (
           <div
             style={{
@@ -1048,6 +1110,7 @@ export const RightAiDock = forwardRef<RightAiDockHandle, RightAiDockProps>(funct
           </button>
         </div>
       </div>
+      )}
     </aside>
   );
 });
