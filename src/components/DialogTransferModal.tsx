@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { AppleSelect } from './AppleSelect';
 import {
   Download,
   ExternalLink,
@@ -463,10 +464,15 @@ export function DialogTransferModal({
               <div className="form-grid">
                 <div>
                   <label className="field-label">导入到哪一栏</label>
-                  <select className="select" value={pasteLane} onChange={(e) => setPasteLane(e.target.value as 'antigravity' | 'gemini')}>
-                    <option value="gemini">Gemini（执笔）对话框</option>
-                    <option value="antigravity">反重力（编辑）对话框</option>
-                  </select>
+                  <AppleSelect
+                    style={{ width: '100%' }}
+                    value={pasteLane}
+                    options={[
+                      { value: 'gemini', label: 'Gemini（执笔）对话框' },
+                      { value: 'antigravity', label: '反重力（编辑）对话框' },
+                    ]}
+                    onChange={(v) => setPasteLane(v as 'antigravity' | 'gemini')}
+                  />
                 </div>
                 <div>
                   <label className="field-label">对话框名称</label>

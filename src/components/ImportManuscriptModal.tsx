@@ -1,4 +1,5 @@
 import { useMemo, useRef, useState } from 'react';
+import { AppleSelect } from './AppleSelect';
 import {
   FileText,
   FolderOpen,
@@ -261,29 +262,29 @@ export function ImportManuscriptModal({
             <div className="form-grid" style={{ gap: 10 }}>
               <div>
                 <label className="field-label">导入目标位置</label>
-                <select
-                  className="select"
+                <AppleSelect
+                  style={{ width: '100%' }}
                   value={targetGroup}
-                  onChange={(e) => setTargetGroup(e.target.value as 'finals' | 'drafts')}
-                >
-                  <option value="finals">已定稿（finals/ · 推荐，作为续写前文）</option>
-                  <option value="drafts">草稿（drafts/ · 留待继续审校）</option>
-                </select>
+                  options={[
+                    { value: 'finals', label: '已定稿（finals/ · 推荐，作为续写前文）' },
+                    { value: 'drafts', label: '草稿（drafts/ · 留待继续审校）' },
+                  ]}
+                  onChange={(v) => setTargetGroup(v as 'finals' | 'drafts')}
+                />
               </div>
               <div>
                 <label className="field-label">归入分卷（可选）</label>
                 <div style={{ display: 'flex', gap: 6 }}>
-                  <select
-                    className="select"
+                  <AppleSelect
+                    style={{ flex: 1, minWidth: 0 }}
                     value={volumeChoice}
-                    onChange={(e) => setVolumeChoice(e.target.value)}
-                  >
-                    <option value="__none__">暂不指定分卷</option>
-                    {volumes.map((v) => (
-                      <option key={v.id} value={v.id}>{v.title}</option>
-                    ))}
-                    <option value="__new__">+ 新建分卷…</option>
-                  </select>
+                    options={[
+                      { value: '__none__', label: '暂不指定分卷' },
+                      ...volumes.map((v) => ({ value: v.id, label: v.title })),
+                      { value: '__new__', label: '+ 新建分卷…' },
+                    ]}
+                    onChange={(v) => setVolumeChoice(v)}
+                  />
                   {volumeChoice === '__new__' && (
                     <input
                       className="input"

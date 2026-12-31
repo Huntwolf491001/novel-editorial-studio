@@ -1604,7 +1604,7 @@ button { cursor: pointer; }
 }
 
 .btn { transition: background 0.12s, border-color 0.12s, color 0.12s; }
-.topbar { backdrop-filter: blur(8px); }
+.topbar { background: var(--bg-panel); }
 .editor-bar { gap: 7px; }
 
 /* === Unified Tabbed Settings Modal & Orchestrator Controls === */
@@ -1648,6 +1648,8 @@ button { cursor: pointer; }
   flex: 1;
   min-width: 0;
   overflow-y: auto;
+  contain: layout paint;
+  overscroll-behavior: contain;
   padding: 14px 16px;
   display: flex;
   flex-direction: column;
@@ -1785,14 +1787,12 @@ button { cursor: pointer; }
   --border-strong: color-mix(in srgb, var(--accent) 26%, rgba(255, 255, 255, 0.12));
 }
 
-/* Glassy Topbar & Menubar */
+/* Crisp Solid Topbar & Menubar (no CPU-heavy backdrop blur) */
 .topbar {
   height: 44px;
   position: relative;
   z-index: 300;
-  background: color-mix(in srgb, var(--bg-panel) 84%, transparent);
-  backdrop-filter: blur(22px) saturate(170%);
-  -webkit-backdrop-filter: blur(22px) saturate(170%);
+  background: var(--bg-panel);
   border-bottom: 1px solid var(--border);
   gap: 6px;
 }
@@ -1974,14 +1974,14 @@ button { cursor: pointer; }
 
 .modal {
   border-radius: 14px;
-  box-shadow: var(--shadow-modal);
+  box-shadow: 0 14px 34px rgba(0, 0, 0, 0.28), 0 2px 8px rgba(0, 0, 0, 0.12);
   border: 1px solid var(--border-strong);
-  animation: modalIn 0.22s var(--ease-spring);
+  contain: layout style;
+  animation: modalIn 0.2s var(--ease-spring);
 }
 .modal-backdrop {
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
-  animation: fadeIn 0.18s ease-out;
+  background: rgba(12, 12, 14, 0.52);
+  animation: fadeIn 0.15s ease-out;
 }
 .card {
   border-radius: 10px;
@@ -2003,26 +2003,152 @@ button { cursor: pointer; }
 .toast {
   border-radius: 999px;
   padding: 8px 16px;
-  backdrop-filter: blur(18px);
-  box-shadow: var(--shadow-popover);
-  animation: toastIn 0.26s var(--ease-spring);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-strong);
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.22);
+  animation: toastIn 0.22s var(--ease-spring);
 }
 
 .prescan-drawer,
 .ctx-menu {
-  animation: menuIn 0.16s var(--ease-spring);
-  box-shadow: var(--shadow-popover);
+  animation: menuIn 0.14s var(--ease-spring);
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.22);
 }
 
 .editor-bar {
   position: relative;
   z-index: 40;
-  background: color-mix(in srgb, var(--bg-canvas) 90%, transparent);
-  backdrop-filter: blur(16px);
-  -webkit-backdrop-filter: blur(16px);
+  background: var(--bg-canvas);
   padding: 6px 14px;
   min-height: 44px;
   flex-wrap: nowrap;
+}
+
+/* Custom Apple HIG Select Dropdown */
+.apple-select-trigger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 5px;
+  height: 31px;
+  padding: 0 9px;
+  border-radius: 7px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+  min-width: 0;
+  transition: border-color 0.12s, background 0.12s, box-shadow 0.12s;
+}
+.apple-select-trigger.sm {
+  height: 24px;
+  padding: 0 7px;
+  font-size: 11px;
+  border-radius: 6px;
+}
+.apple-select-trigger:hover:not(:disabled) {
+  background: var(--bg-hover);
+  border-color: var(--text-muted);
+}
+.apple-select-trigger.open {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2.5px var(--accent-ring);
+}
+.apple-select-trigger:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.apple-select-value {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.apple-select-chevron {
+  flex-shrink: 0;
+  color: var(--text-muted);
+  transition: transform 0.15s var(--ease-spring);
+}
+.apple-select-chevron.open {
+  transform: rotate(180deg);
+  color: var(--accent);
+}
+.apple-select-menu {
+  position: fixed;
+  z-index: 3000;
+  padding: 5px;
+  border-radius: 10px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-strong);
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.24), 0 2px 6px rgba(0, 0, 0, 0.1);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  contain: layout paint;
+  animation: menuIn 0.12s var(--ease-spring);
+}
+.apple-select-menu::-webkit-scrollbar {
+  width: 5px;
+}
+.apple-select-group {
+  padding: 5px 8px 3px;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  color: var(--text-muted);
+  user-select: none;
+}
+.apple-select-group-sep {
+  height: 1px;
+  background: var(--border);
+  margin: 4px 6px;
+}
+.apple-select-option {
+  width: 100%;
+  border: none;
+  background: transparent;
+  color: var(--text-primary);
+  font-size: 12px;
+  padding: 5.5px 8px;
+  border-radius: 6px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  text-align: left;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.apple-select-option.highlighted {
+  background: var(--bg-hover);
+}
+.apple-select-option.selected {
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 600;
+}
+.apple-select-option:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+.apple-select-check {
+  width: 14px;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.apple-select-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.apple-select-hint {
+  font-size: 10.5px;
+  color: var(--text-muted);
+  flex-shrink: 0;
 }
 
 .brand-mark {

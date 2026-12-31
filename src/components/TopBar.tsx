@@ -24,6 +24,7 @@ import {
   Type,
 } from 'lucide-react';
 import { ACCENT_PRESETS, SURFACE_OPTIONS, type SurfaceStyleId } from '../lib/theme';
+import { AppleSelect } from './AppleSelect';
 import type { BookSummary, StylePackInfo } from '../types/studio';
 
 interface TopBarProps {
@@ -317,18 +318,14 @@ export function TopBar({
       {/* Book Switcher + Active Pack Pill */}
       <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
         <BookOpen size={13} color="var(--text-muted)" />
-        <select
-          className="select select-inline"
-          style={{ fontWeight: 600, maxWidth: 165 }}
+        <AppleSelect
+          size="sm"
+          style={{ fontWeight: 600, maxWidth: 175 }}
+          menuMinWidth={200}
           value={activeBook}
-          onChange={(e) => onSelectBook(e.target.value)}
-        >
-          {books.map((b) => (
-            <option key={b.slug} value={b.slug}>
-              《{b.title}》
-            </option>
-          ))}
-        </select>
+          options={books.map((b) => ({ value: b.slug, label: `《${b.title}》` }))}
+          onChange={(v) => onSelectBook(v)}
+        />
         <button
           className="pack-pill-btn"
           onClick={onOpenBookPacks}

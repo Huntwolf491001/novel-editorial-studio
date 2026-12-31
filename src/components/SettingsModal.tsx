@@ -10,7 +10,8 @@ import {
   X,
 } from 'lucide-react';
 import type { AgyStatus, GeminiNetDiag, SidebarPrefs, StudioState } from '../types/studio';
-import { buildModelOptions } from '../lib/models';
+import { toGroupedModelSelectOptions } from '../lib/models';
+import { AppleSelect } from './AppleSelect';
 import { ACCENT_PRESETS, applyStudioTheme, SURFACE_OPTIONS, type SurfaceStyleId } from '../lib/theme';
 import { IS_MCP, studio } from '../lib/transport';
 
@@ -217,8 +218,8 @@ export function SettingsModal({ state, agyStatus, bridge, onClose, onSaved, onTo
   const plannerFam = PLANNER_FAMILIES.find((f) => f.prefix === plannerPrefix) || null;
   const executorFam = EXECUTOR_FAMILIES.find((f) => f.prefix === executorPrefix) || null;
 
-  const agyModelOptions = buildModelOptions(localAgy?.models, agyModel);
-  const geminiAgyModelOptions = buildModelOptions(localAgy?.models, geminiAgyModel);
+  const agyModelOptions = toGroupedModelSelectOptions(localAgy?.models, agyModel);
+  const geminiAgyModelOptions = toGroupedModelSelectOptions(localAgy?.models, geminiAgyModel);
 
   const handleSave = async () => {
     setSaving(true);
@@ -338,11 +339,12 @@ export function SettingsModal({ state, agyStatus, bridge, onClose, onSaved, onTo
                   </div>
 
                   <div style={{ marginBottom: 10 }}>
-                    <select className="select" value={agyModel} onChange={(e) => setAgyModel(e.target.value)}>
-                      {agyModelOptions.map((m) => (
-                        <option key={m.id} value={m.id}>{m.label}</option>
-                      ))}
-                    </select>
+                    <AppleSelect
+                      style={{ width: '100%' }}
+                      value={agyModel}
+                      options={agyModelOptions}
+                      onChange={(v) => setAgyModel(v)}
+                    />
                   </div>
 
                   {!isOrchestrator && standaloneFam && (
@@ -398,17 +400,15 @@ export function SettingsModal({ state, agyStatus, bridge, onClose, onSaved, onTo
                       <span className="orch-role-chip">{formatRoleSummary(plannerModelId, PLANNER_FAMILIES)}</span>
                     </div>
                     <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-                      <select
-                        className="select"
+                      <AppleSelect
                         style={{ flex: 1, minWidth: 160 }}
                         value={plannerPrefix}
-                        onChange={(e) => setPlannerPrefix(e.target.value)}
-                      >
-                        <option value="">跟随默认规划器</option>
-                        {PLANNER_FAMILIES.map((f) => (
-                          <option key={f.prefix} value={f.prefix}>{f.label}</option>
-                        ))}
-                      </select>
+                        options={[
+                          { value: '', label: '跟随默认规划器' },
+                          ...PLANNER_FAMILIES.map((f) => ({ value: f.prefix, label: f.label })),
+                        ]}
+                        onChange={(v) => setPlannerPrefix(v)}
+                      />
                       {plannerFam && (
                         <div className="effort-pills">
                           {plannerFam.efforts.map((eff) => (
@@ -431,17 +431,15 @@ export function SettingsModal({ state, agyStatus, bridge, onClose, onSaved, onTo
                       <span className="orch-role-chip">{formatRoleSummary(executorModelId, EXECUTOR_FAMILIES)}</span>
                     </div>
                     <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-                      <select
-                        className="select"
+                      <AppleSelect
                         style={{ flex: 1, minWidth: 160 }}
                         value={executorPrefix}
-                        onChange={(e) => setExecutorPrefix(e.target.value)}
-                      >
-                        <option value="">跟随默认执行器</option>
-                        {EXECUTOR_FAMILIES.map((f) => (
-                          <option key={f.prefix} value={f.prefix}>{f.label}</option>
-                        ))}
-                      </select>
+                        options={[
+                          { value: '', label: '跟随默认执行器' },
+                          ...EXECUTOR_FAMILIES.map((f) => ({ value: f.prefix, label: f.label })),
+                        ]}
+                        onChange={(v) => setExecutorPrefix(v)}
+                      />
                       {executorFam && (
                         <div className="effort-pills">
                           {executorFam.efforts.map((eff) => (
@@ -472,14 +470,15 @@ export function SettingsModal({ state, agyStatus, bridge, onClose, onSaved, onTo
                   </div>
                   <div style={{ marginBottom: 10 }}>
                     <label className="field-label">当前编审引擎</label>
-                    <select
-                      className="select"
+                    <AppleSelect
+                      style={{ width: '100%' }}
                       value={editorEngine === 'gemini_web' ? 'gemini_web' : 'antigravity'}
-                      onChange={(e) => setEditorEngine(e.target.value as 'antigravity' | 'deepseek' | 'gemini_web')}
-                    >
-                      <option value="antigravity">反重力 CLI（主引擎）</option>
-                      <option value="gemini_web">双 Web 模式（Gemini 编审网页 · 0 额度备用）</option>
-                    </select>
+                      options={[
+                        { value: 'antigravity', label: '反重力 CLI（主引擎）' },
+                        { value: 'gemini_web', label: '双 Web 模式（Gemini 编审网页 · 0 额度备用）' },
+                      ]}
+                      onChange={(v) => setEditorEngine(v as 'antigravity' | 'deepseek' | 'gemini_web')}
+                    />
                   </div>
                   <div className="form-grid" style={{ marginBottom: 8 }}>
                     <div>
@@ -523,14 +522,15 @@ export function SettingsModal({ state, agyStatus, bridge, onClose, onSaved, onTo
                     </div>
                     <div>
                       <label className="field-label">DeepSeek 模型</label>
-                      <select
-                        className="select"
+                      <AppleSelect
+                        style={{ width: '100%' }}
                         value={deepseekModel}
-                        onChange={(e) => setDeepseekModel(e.target.value)}
-                      >
-                        <option value="deepseek-chat">deepseek-chat（推荐·快且便宜）</option>
-                        <option value="deepseek-reasoner">deepseek-reasoner（深度推理）</option>
-                      </select>
+                        options={[
+                          { value: 'deepseek-chat', label: 'deepseek-chat（推荐·快且便宜）' },
+                          { value: 'deepseek-reasoner', label: 'deepseek-reasoner（深度推理）' },
+                        ]}
+                        onChange={(v) => setDeepseekModel(v)}
+                      />
                     </div>
                   </div>
                   <div style={{ marginBottom: 8 }}>
@@ -563,10 +563,15 @@ export function SettingsModal({ state, agyStatus, bridge, onClose, onSaved, onTo
                     </label>
                     <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
                       <span className="field-label" style={{ margin: 0, whiteSpace: 'nowrap' }}>默认额度档位</span>
-                      <select className="select" value={quotaMode} onChange={(e) => setQuotaMode(e.target.value as 'mode1' | 'mode2')}>
-                        <option value="mode1">模式一：反重力原地精修</option>
-                        <option value="mode2">模式二：省额度修改单 F 外包 Gemini</option>
-                      </select>
+                      <AppleSelect
+                        style={{ flex: 1 }}
+                        value={quotaMode}
+                        options={[
+                          { value: 'mode1', label: '模式一：反重力原地精修' },
+                          { value: 'mode2', label: '模式二：省额度修改单 F 外包 Gemini' },
+                        ]}
+                        onChange={(v) => setQuotaMode(v as 'mode1' | 'mode2')}
+                      />
                     </div>
                   </div>
                 </div>
@@ -577,24 +582,26 @@ export function SettingsModal({ state, agyStatus, bridge, onClose, onSaved, onTo
                   <div className="form-grid">
                     <div>
                       <label className="field-label">通道模式</label>
-                      <select
-                        className="select"
+                      <AppleSelect
+                        style={{ width: '100%' }}
                         value={geminiMode}
-                        onChange={(e) => setGeminiMode(e.target.value as 'agy_clean' | 'api' | 'web')}
-                      >
-                        <option value="agy_clean">独立干净 agy 会话（全自动·免API）</option>
-                        <option value="api">Gemini API Key（全自动·流式）</option>
-                        <option value="web">网页版 Gemini App（内嵌/宽屏连接）</option>
-                      </select>
+                        options={[
+                          { value: 'agy_clean', label: '独立干净 agy 会话（全自动·免API）' },
+                          { value: 'api', label: 'Gemini API Key（全自动·流式）' },
+                          { value: 'web', label: '网页版 Gemini App（内嵌/宽屏连接）' },
+                        ]}
+                        onChange={(v) => setGeminiMode(v as 'agy_clean' | 'api' | 'web')}
+                      />
                     </div>
                     {geminiMode === 'agy_clean' && (
                       <div>
                         <label className="field-label">干净会话模型</label>
-                        <select className="select" value={geminiAgyModel} onChange={(e) => setGeminiAgyModel(e.target.value)}>
-                          {geminiAgyModelOptions.map((m) => (
-                            <option key={m.id} value={m.id}>{m.label}</option>
-                          ))}
-                        </select>
+                        <AppleSelect
+                          style={{ width: '100%' }}
+                          value={geminiAgyModel}
+                          options={geminiAgyModelOptions}
+                          onChange={(v) => setGeminiAgyModel(v)}
+                        />
                       </div>
                     )}
                     {geminiMode === 'api' && (
@@ -782,10 +789,15 @@ export function SettingsModal({ state, agyStatus, bridge, onClose, onSaved, onTo
                   <div className="form-grid" style={{ marginBottom: 10 }}>
                     <div>
                       <label className="field-label">网页代理模式</label>
-                      <select className="select" value={webProxyMode} onChange={(e) => setWebProxyMode(e.target.value as 'system' | 'custom')}>
-                        <option value="system">系统 / 虚拟网卡 TUN（默认）</option>
-                        <option value="custom">手动本地 HTTP 代理（如 127.0.0.1:7890）</option>
-                      </select>
+                      <AppleSelect
+                        style={{ width: '100%' }}
+                        value={webProxyMode}
+                        options={[
+                          { value: 'system', label: '系统 / 虚拟网卡 TUN（默认）' },
+                          { value: 'custom', label: '手动本地 HTTP 代理（如 127.0.0.1:7890）' },
+                        ]}
+                        onChange={(v) => setWebProxyMode(v as 'system' | 'custom')}
+                      />
                     </div>
                     <div>
                       <label className="field-label">本地代理地址</label>

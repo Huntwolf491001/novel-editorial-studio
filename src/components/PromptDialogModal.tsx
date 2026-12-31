@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { ShieldCheck, X } from 'lucide-react';
 import type { GuardrailDef } from '../types/studio';
+import { AppleSelect } from './AppleSelect';
 
 export type PromptModalState =
   | {
@@ -213,12 +214,15 @@ export function PromptDialogModal({ modal, onClose }: PromptDialogModalProps) {
           {modal.kind === 'link-chapter' && (
             <div>
               <label className="field-label">将草稿组 <code>{modal.chapterKey}</code> 绑定到哪个 FINAL 定稿？</label>
-              <select className="select" value={value} onChange={(e) => setValue(e.target.value)}>
-                <option value="">（取消绑定，单独显示为草稿组）</option>
-                {modal.finals.map((name) => (
-                  <option key={name} value={name}>{name}</option>
-                ))}
-              </select>
+              <AppleSelect
+                style={{ width: '100%' }}
+                value={value}
+                options={[
+                  { value: '', label: '（取消绑定，单独显示为草稿组）' },
+                  ...modal.finals.map((name) => ({ value: name, label: name })),
+                ]}
+                onChange={(v) => setValue(v)}
+              />
             </div>
           )}
         </div>

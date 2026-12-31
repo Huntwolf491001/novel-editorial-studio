@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { ClipboardCopy, RefreshCw, ShieldCheck, X } from 'lucide-react';
 import type { BookFileEntry, GuardrailDef, PrescanResult } from '../types/studio';
+import { AppleSelect } from './AppleSelect';
 
 interface PrescanDrawerProps {
   prescan: PrescanResult | null;
@@ -61,22 +62,21 @@ export function PrescanDrawer({
       <div className="prescan-drawer-body">
         <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 8 }}>
           <span style={{ fontSize: 11, color: 'var(--text-muted)', whiteSpace: 'nowrap' }}>对照旧稿 (--before):</span>
-          <select
-            className="select"
-            style={{ fontSize: 11, padding: '2px 5px' }}
+          <AppleSelect
+            size="sm"
+            style={{ flex: 1, minWidth: 0 }}
             value={beforeRelPath}
-            onChange={(e) => {
-              onChangeBefore(e.target.value);
-              onRescan(e.target.value);
+            options={[
+              { value: '', label: '（无）' },
+              ...versions
+                .filter((v) => v.relPath !== activeRelPath)
+                .map((v) => ({ value: v.relPath, label: v.name })),
+            ]}
+            onChange={(v) => {
+              onChangeBefore(v);
+              onRescan(v);
             }}
-          >
-            <option value="">（无）</option>
-            {versions
-              .filter((v) => v.relPath !== activeRelPath)
-              .map((v) => (
-                <option key={v.relPath} value={v.relPath}>{v.name}</option>
-              ))}
-          </select>
+          />
         </div>
 
         {!prescan && (

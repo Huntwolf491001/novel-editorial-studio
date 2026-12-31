@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { BookPlus, FileInput, X } from 'lucide-react';
 import type { BookFileEntry, ReviewSession } from '../types/studio';
 import { studio } from '../lib/transport';
+import { AppleSelect } from './AppleSelect';
 
 interface VersionDiffModalProps {
   book: string;
@@ -90,18 +91,16 @@ export function VersionDiffModal({
             {typeof initialCompareContent !== 'string' && versions.length > 0 && (
               <>
                 <span style={{ fontSize: 12, color: 'var(--text-secondary)' }}>对比目标：</span>
-                <select
-                  className="select select-inline"
-                  style={{ maxWidth: 320 }}
+                <AppleSelect
+                  size="sm"
+                  style={{ maxWidth: 320, minWidth: 160 }}
                   value={selectedRel}
-                  onChange={(e) => setSelectedRel(e.target.value)}
-                >
-                  {versions.map((v) => (
-                    <option key={v.relPath} value={v.relPath}>
-                      {v.group === 'final' ? `FINAL · ${v.name}` : v.name}
-                    </option>
-                  ))}
-                </select>
+                  options={versions.map((v) => ({
+                    value: v.relPath,
+                    label: v.group === 'final' ? `FINAL · ${v.name}` : v.name,
+                  }))}
+                  onChange={(v) => setSelectedRel(v)}
+                />
               </>
             )}
             <label style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 12, cursor: 'pointer' }}>

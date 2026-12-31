@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { BookPlus, X } from 'lucide-react';
 import { studio } from '../lib/transport';
+import { AppleSelect } from './AppleSelect';
 
 interface LogFixModalProps {
   book: string;
@@ -73,11 +74,12 @@ export function LogFixModal({
             </div>
             <div>
               <label className="field-label">痛点分类</label>
-              <select className="select" value={category} onChange={(e) => setCategory(e.target.value)}>
-                {CATEGORIES.map((c) => (
-                  <option key={c} value={c}>{c}</option>
-                ))}
-              </select>
+              <AppleSelect
+                style={{ width: '100%' }}
+                value={category}
+                options={CATEGORIES.map((c) => ({ value: c, label: c }))}
+                onChange={(v) => setCategory(v)}
+              />
             </div>
           </div>
           <div>

@@ -32,7 +32,8 @@ import type {
   RelayStatus,
   WebHistoryLinkItem,
 } from '../types/studio';
-import { buildModelOptions } from '../lib/models';
+import { toGroupedModelSelectOptions } from '../lib/models';
+import { AppleSelect } from './AppleSelect';
 import {
   buildExtractFullTranscriptScript,
   buildExtractLatestReplyScript,
@@ -811,19 +812,19 @@ export const RightAiDock = forwardRef<RightAiDockHandle, RightAiDockProps>(funct
       {/* Per-lane Dialog Switcher Row */}
       {!IS_MCP && (
         <div className="ai-subbar" style={{ gap: 4, flexWrap: 'nowrap' }}>
-          <select
-            className="select"
-            style={{ flex: 1, minWidth: 0, padding: '2px 6px', fontSize: 11.5 }}
+          <AppleSelect
+            size="sm"
+            style={{ flex: 1, minWidth: 0 }}
+            menuMinWidth={220}
             value={activeDialog?.id || ''}
-            onChange={(e) => handleSelectDialog(e.target.value)}
+            options={laneDialogs.map((d) => ({
+              value: d.id,
+              label: d.title,
+              hint: String(d.messages?.length || 0),
+            }))}
+            onChange={(v) => handleSelectDialog(v)}
             title="选择并打开某个独立对话框"
-          >
-            {laneDialogs.map((d) => (
-              <option key={d.id} value={d.id}>
-                {d.title} ({d.messages?.length || 0})
-              </option>
-            ))}
-          </select>
+          />
           <button
             className="btn btn-ghost btn-sm"
             onClick={() => onRequestCreateDialog(tab, tab === 'gemini' && geminiMode === 'web' ? 'https://gemini.google.com/app' : '')}
@@ -856,16 +857,18 @@ export const RightAiDock = forwardRef<RightAiDockHandle, RightAiDockProps>(funct
         {tab === 'antigravity' ? (
           <div style={{ display: 'flex', alignItems: 'center', gap: 4, width: '100%', flexWrap: 'nowrap', minWidth: 0 }}>
             {!IS_MCP && (
-              <select
-                className="select"
-                style={{ width: 78, flexShrink: 0, fontSize: 11, padding: '2px 3px', height: 24 }}
+              <AppleSelect
+                size="sm"
+                style={{ width: 82, flexShrink: 0 }}
+                menuMinWidth={130}
                 value={editorEngine === 'gemini_web' ? 'gemini_web' : 'antigravity'}
-                onChange={(e) => onChangeEditorEngine?.(e.target.value as EditorEngine)}
+                options={[
+                  { value: 'antigravity', label: '反重力' },
+                  { value: 'gemini_web', label: '双Web编审' },
+                ]}
+                onChange={(v) => onChangeEditorEngine?.(v as EditorEngine)}
                 title="切换编审引擎（反重力 / 双 Web 模式）"
-              >
-                <option value="antigravity">反重力</option>
-                <option value="gemini_web">双Web编审</option>
-              </select>
+              />
             )}
             {editorEngine === 'gemini_web' ? (
               <div style={{ display: 'flex', alignItems: 'center', gap: 2, flexWrap: 'nowrap', marginLeft: 'auto', minWidth: 0 }}>
@@ -947,17 +950,15 @@ export const RightAiDock = forwardRef<RightAiDockHandle, RightAiDockProps>(funct
             {IS_MCP ? (
               <span style={{ color: 'var(--text-muted)', fontSize: 11 }}>MCP 插件直连</span>
             ) : (
-              <select
-                className="select"
-                style={{ flex: 1, minWidth: 0, padding: '2px 6px', fontSize: 11, height: 24 }}
+              <AppleSelect
+                size="sm"
+                style={{ flex: 1, minWidth: 0 }}
+                menuMinWidth={240}
                 value={agyModel}
-                onChange={(e) => onChangeAgyModel(e.target.value)}
+                options={toGroupedModelSelectOptions(agyStatus?.models, agyModel)}
+                onChange={(v) => onChangeAgyModel(v)}
                 title={orchestratorSummary || '切换反重力（编辑）模型'}
-              >
-                {buildModelOptions(agyStatus?.models, agyModel).map((m) => (
-                  <option key={m.id} value={m.id}>{m.label}</option>
-                ))}
-              </select>
+              />
             )}
             <button
               className={`btn btn-sm ${minQuotaPct !== null && minQuotaPct <= 15 ? 'btn-primary' : 'btn-ghost'}`}
@@ -1081,17 +1082,19 @@ export const RightAiDock = forwardRef<RightAiDockHandle, RightAiDockProps>(funct
           </div>
         ) : (
           <div style={{ display: 'flex', alignItems: 'center', gap: 4, width: '100%', flexWrap: 'nowrap', minWidth: 0 }}>
-            <select
-              className="select"
-              style={{ width: 74, flexShrink: 0, fontSize: 11, padding: '2px 4px', height: 24 }}
+            <AppleSelect
+              size="sm"
+              style={{ width: 78, flexShrink: 0 }}
+              menuMinWidth={120}
               value={geminiMode}
-              onChange={(e) => onChangeGeminiMode(e.target.value as 'agy_clean' | 'api' | 'web')}
+              options={[
+                { value: 'agy_clean', label: '干净agy' },
+                { value: 'api', label: 'API' },
+                { value: 'web', label: '网页版' },
+              ]}
+              onChange={(v) => onChangeGeminiMode(v as 'agy_clean' | 'api' | 'web')}
               title="切换 Gemini 接入模式"
-            >
-              <option value="agy_clean">干净agy</option>
-              <option value="api">API</option>
-              <option value="web">网页版</option>
-            </select>
+            />
             {geminiMode === 'web' && (
               <div style={{ display: 'flex', alignItems: 'center', gap: 2, flexWrap: 'nowrap', marginLeft: 'auto', minWidth: 0 }}>
                 <button className="btn btn-ghost btn-sm" style={{ padding: '2px 4px' }} onClick={() => webviewRef.current?.goBack?.()} title="后退">
@@ -1390,21 +1393,35 @@ export const RightAiDock = forwardRef<RightAiDockHandle, RightAiDockProps>(funct
             <div className="form-grid" style={{ gap: 6 }}>
               <div>
                 <label className="field-label" style={{ marginBottom: 2 }}>模板策略</label>
-                <select className="select" style={{ fontSize: 11, padding: '2px 5px' }} value={templateMode} onChange={(e) => setTemplateMode(e.target.value)}>
-                  <option value="auto">自动匹配</option>
-                  <option value="A2">A2 · 同窗口精简续写</option>
-                  <option value="A">A · 五胶囊自包含新开</option>
-                  <option value="B">B · 局部场次重构</option>
-                  <option value="C">C · 干净重写（防P6）</option>
-                  <option value="E">E · 上下半场拆写(2200×2)</option>
-                </select>
+                <AppleSelect
+                  size="sm"
+                  style={{ width: '100%' }}
+                  menuMinWidth={200}
+                  value={templateMode}
+                  options={[
+                    { value: 'auto', label: '自动匹配' },
+                    { value: 'A2', label: 'A2 · 同窗口精简续写' },
+                    { value: 'A', label: 'A · 五胶囊自包含新开' },
+                    { value: 'B', label: 'B · 局部场次重构' },
+                    { value: 'C', label: 'C · 干净重写（防P6）' },
+                    { value: 'E', label: 'E · 上下半场拆写(2200×2)' },
+                  ]}
+                  onChange={(v) => setTemplateMode(v)}
+                />
               </div>
               <div>
                 <label className="field-label" style={{ marginBottom: 2 }}>额度档位</label>
-                <select className="select" style={{ fontSize: 11, padding: '2px 5px' }} value={localQuota} onChange={(e) => setLocalQuota(e.target.value as 'mode1' | 'mode2')}>
-                  <option value="mode1">模式一 · 精修直出</option>
-                  <option value="mode2">模式二 · 修改单F省额度</option>
-                </select>
+                <AppleSelect
+                  size="sm"
+                  style={{ width: '100%' }}
+                  menuMinWidth={190}
+                  value={localQuota}
+                  options={[
+                    { value: 'mode1', label: '模式一 · 精修直出' },
+                    { value: 'mode2', label: '模式二 · 修改单F省额度' },
+                  ]}
+                  onChange={(v) => setLocalQuota(v as 'mode1' | 'mode2')}
+                />
               </div>
             </div>
 

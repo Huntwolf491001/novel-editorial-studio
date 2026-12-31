@@ -29,6 +29,8 @@ export const FALLBACK_AGY_MODELS: AgyModelOption[] = [
   { id: 'claude-sonnet-5-5-low', label: 'Claude Sonnet 5.5 (Low)' },
 ];
 
+import type { AppleSelectOption } from '../components/AppleSelect';
+
 export function buildModelOptions(
   models: AgyModelOption[] | undefined,
   currentId?: string
@@ -39,4 +41,25 @@ export function buildModelOptions(
     return base;
   }
   return [{ id: trimmed, label: trimmed }, ...base];
+}
+
+export function toGroupedModelSelectOptions(
+  models: AgyModelOption[] | undefined,
+  currentId?: string
+): AppleSelectOption[] {
+  const list = buildModelOptions(models, currentId);
+  return list.map((m) => {
+    const group = /orchestrator/i.test(m.id) || /交响乐团/.test(m.label)
+      ? '交响乐团'
+      : /gemini/i.test(m.id) || /gemini/i.test(m.label)
+      ? 'Gemini'
+      : /claude/i.test(m.id) || /claude/i.test(m.label)
+      ? 'Claude'
+      : '其他模型';
+    return {
+      value: m.id,
+      label: m.label,
+      group,
+    };
+  });
 }
