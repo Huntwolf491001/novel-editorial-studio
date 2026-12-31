@@ -4,6 +4,7 @@ import http from 'node:http';
 import path from 'node:path';
 import { checkAgyStatus, FALLBACK_AGY_MODELS, getAgyUsage, listAgyModels } from './agy.mjs';
 import { buildChapterTree } from './chapters.mjs';
+import { materializeBookBlueprint, runCocreateTurn } from './cocreate.mjs';
 import {
   buildCarryoverContext,
   findTranscriptPath,
@@ -25,6 +26,7 @@ import {
   listBookFiles,
   listBooks,
   listPacks,
+  listStylePacks,
   loadState,
   logFix,
   normalizeNovelText,
@@ -1103,7 +1105,7 @@ export function createStudioHttpServer({
         }
 
         if (pathname === '/api/books' && method === 'GET') {
-          sendJson(res, 200, { books: listBooks(repoPath), packs: listPacks(repoPath) });
+          sendJson(res, 200, { books: listBooks(repoPath), packs: listPacks(repoPath), stylePacks: listStylePacks(repoPath) });
           return;
         }
 
@@ -1111,6 +1113,56 @@ export function createStudioHttpServer({
           const body = await readJsonBody(req);
           const result = await initBook({ repoPath, ...body });
           updateState((s) => ({ ...s, activeBook: result.slug }));
+          sendJson(res, 200, result);
+          return;
+        }
+
+        if (pathname === '/api/cocreate/chat' && method === 'POST') {
+          const body = await readJsonBody(req);
+          const result = await runCocreateTurn({
+            repoPath,
+            agyModel: state.agyModel,
+            orchestrator: {
+              planner: state.orchestratorPlanner || '',
+              executor: state.orchestratorExecutor || '',
+            },
+            agyPath: state.agyPath,
+            title: String(body.title || ''),
+            packs: Array.isArray(body.packs) ? body.packs : [],
+            stylePack: String(body.stylePack || ''),
+            knowledgeBases: Array.isArray(body.knowledgeBases) ? body.knowledgeBases : [],
+            premise: String(body.premise || ''),
+            history: Array.isArray(body.history) ? body.history : [],
+            userMessage: String(body.userMessage || ''),
+          });
+          if (cachedAgyStatus?.installed) refreshAgyUsageBg(state.agyPath, true);
+          sendJson(res, 200, result);
+          return;
+        }
+
+        if (pathname === '/api/cocreate/finalize' && method === 'POST') {
+          const body = await readJsonBody(req);
+          const result = await materializeBookBlueprint({
+            repoPath,
+            agyModel: state.agyModel,
+            orchestrator: {
+              planner: state.orchestratorPlanner || '',
+              executor: state.orchestratorExecutor || '',
+            },
+            agyPath: state.agyPath,
+            slug: String(body.slug || '').trim(),
+            title: String(body.title || '').trim(),
+            packs: Array.isArray(body.packs) ? body.packs : [],
+            stylePack: String(body.stylePack || ''),
+            knowledgeBases: Array.isArray(body.knowledgeBases) ? body.knowledgeBases : [],
+            writerModel: String(body.writerModel || 'Gemini Neon high (Gemini App)'),
+            platform: String(body.platform || '番茄小说'),
+            premise: String(body.premise || ''),
+            conversation: Array.isArray(body.conversation) ? body.conversation : [],
+            directBlueprint: body.directBlueprint || null,
+          });
+          updateState((s) => ({ ...s, activeBook: result.slug }));
+          if (cachedAgyStatus?.installed) refreshAgyUsageBg(state.agyPath, true);
           sendJson(res, 200, result);
           return;
         }

@@ -1,0 +1,97 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { test } from 'node:test';
+
+const tmpStateDir = fs.mkdtempSync(path.join(os.tmpdir(), 'novel-cocreate-state-'));
+process.env.NOVEL_STUDIO_DATA_DIR = tmpStateDir;
+
+const { materializeBookBlueprint, runCocreateTurn } = await import('../backend/cocreate.mjs');
+const { listPacks, listStylePacks, resolveBookPackBundle } = await import('../backend/packs.mjs');
+const { DEFAULT_REPO_PATH } = await import('../backend/paths.mjs');
+const { readBookMemory } = await import('../backend/memory.mjs');
+
+test('3-tier packs, style micro-samples, strict audit separation, and 4-step co-creation flow', async () => {
+  const tmpRepo = fs.mkdtempSync(path.join(os.tmpdir(), 'novel-cocreate-repo-'));
+  try {
+    for (const sub of ['config', 'scripts', 'templates']) {
+      fs.cpSync(path.join(DEFAULT_REPO_PATH, sub), path.join(tmpRepo, sub), { recursive: true });
+    }
+    fs.mkdirSync(path.join(tmpRepo, 'books'), { recursive: true });
+
+    const packs = listPacks(tmpRepo);
+    const styles = listStylePacks(tmpRepo);
+    assert.equal(packs.length, 12);
+    assert.equal(styles.length, 5);
+
+    const bundle = resolveBookPackBundle(tmpRepo, {
+      packs: ['furry_beastfolk', 'bl_dual_lead', 'tomato_webnovel'],
+      style_pack: 'delicate_lyrical',
+    });
+    assert.ok(bundle.writerGuidanceBlock.includes('双主角'));
+    assert.ok(bundle.writerGuidanceBlock.includes('细腻阴柔抒情'));
+    assert.ok(bundle.auditChecklistBlock.includes('防写歪'));
+    assert.ok(!bundle.writerGuidanceBlock.includes('防写歪'), 'anti-drift MUST stay out of writer guidance');
+    assert.ok(bundle.coldStartSample && bundle.coldStartSample.text.length > 60);
+    assert.ok(bundle.cocreateQuestions.length >= 4);
+
+    // Mock co-creation turn
+    let capturedChatPrompt = '';
+    const turn = await runCocreateTurn({
+      repoPath: tmpRepo,
+      agyRunner: async ({ prompt }) => {
+        capturedChatPrompt = prompt;
+        return { text: '好的，建议从两人被迫同住一间旧屋切入。', sessionId: 'cc1' };
+      },
+      title: '共创测试书',
+      packs: ['bl_dual_lead', 'tomato_webnovel'],
+      stylePack: 'delicate_lyrical',
+      premise: '双男主悬疑搭档',
+      userMessage: '先帮我梳理黄金三章',
+    });
+    assert.equal(turn.ok, true);
+    assert.ok(capturedChatPrompt.includes('双男主关系张力'));
+
+    // Materialize full book blueprint
+    const mat = await materializeBookBlueprint({
+      repoPath: tmpRepo,
+      slug: 'cocreate_demo',
+      title: '共创测试书',
+      packs: ['bl_dual_lead', 'tomato_webnovel'],
+      stylePack: 'delicate_lyrical',
+      writerModel: 'Gemini',
+      platform: '番茄小说',
+      premise: '双男主悬疑搭档',
+      directBlueprint: {
+        oneLinePitch: '旧物修复师与基层干警因一桩失窃案被迫搭档',
+        tone: '克制拉扯、现实冷峻',
+        requiredNames: ['阿林', '陆哥'],
+        requiredTerms: ['旧钟楼'],
+        volumes: [{ id: 'vol_1', title: '第一卷 · 旧钟停摆', rangeStart: 1, rangeEnd: 30 }],
+        storyBibleExtra: '## 主线\n追查旧钟楼失窃案。',
+        characterVoicesExtra: '### 【阿林】（修复师）\n- 声纹：轻声克制，爱抓细节。',
+        outlines: [
+          { chapterKey: 'ch01', title: '第 1 章', content: '# ch01 细纲\n- 前300字抓手：停摆的座钟里藏着湿车票。' },
+        ],
+        initialMemory: {
+          currentTime: '雨夜八点',
+          currentLocation: '旧物铺',
+          activeCast: ['阿林', '陆哥'],
+          foreshadowing: [{ id: 'F01', summary: '座钟里的湿车票', status: 'open', doNotReveal: '车票日期是三天后' }],
+        },
+      },
+    });
+    assert.equal(mat.ok, true);
+    assert.ok(mat.createdFiles.includes('volumes.json'));
+    assert.ok(mat.createdFiles.includes('outlines/ch01.md'));
+    assert.ok(mat.createdFiles.includes('memory/state.json'));
+    assert.ok(fs.existsSync(mat.notebookPackPath));
+
+    const mem = readBookMemory(tmpRepo, 'cocreate_demo');
+    assert.equal(mem.currentLocation, '旧物铺');
+    assert.equal(mem.foreshadowing[0].id, 'F01');
+  } finally {
+    fs.rmSync(tmpRepo, { recursive: true, force: true });
+  }
+});

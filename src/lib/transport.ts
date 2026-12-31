@@ -14,6 +14,7 @@ import type {
   BootstrapData,
   ChapterBanner,
   ChunkItem,
+  CocreateFinalizeResult,
   DialogItem,
   EditorContextPayload,
   ExpressionLogData,
@@ -332,9 +333,38 @@ class StudioTransport {
     return this.callHttp('/api/chunks', { method: 'POST', body: JSON.stringify({ content, targetChars }) });
   }
 
-  async initBook(payload: { slug: string; title: string; packs: string[]; knowledgeBases?: string[]; writerModel: string; platform: string }) {
+  async initBook(payload: { slug: string; title: string; packs: string[]; stylePack?: string; knowledgeBases?: string[]; writerModel: string; platform: string }) {
     if (IS_MCP) return this.callMcp('studio_init_book', payload);
     return this.callHttp('/api/books/init', { method: 'POST', body: JSON.stringify(payload) });
+  }
+
+  async cocreateChat(payload: {
+    title: string;
+    packs: string[];
+    stylePack?: string;
+    knowledgeBases?: string[];
+    premise?: string;
+    history?: { role: 'user' | 'assistant'; text: string }[];
+    userMessage: string;
+  }): Promise<{ ok: boolean; reply: string; cocreateQuestions: string[] }> {
+    return this.callHttp('/api/cocreate/chat', { method: 'POST', body: JSON.stringify(payload) });
+  }
+
+  async cocreateFinalize(payload: {
+    slug: string;
+    title: string;
+    packs: string[];
+    stylePack?: string;
+    knowledgeBases?: string[];
+    writerModel: string;
+    platform: string;
+    premise?: string;
+    conversation?: { role: 'user' | 'assistant'; text: string }[];
+  }): Promise<CocreateFinalizeResult> {
+    return this.callHttp<CocreateFinalizeResult>('/api/cocreate/finalize', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
   }
 
   async finalizeChapter(payload: {

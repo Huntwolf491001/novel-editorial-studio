@@ -1641,13 +1641,23 @@ export default function App() {
       {showNewBook && (
         <NewBookModal
           packs={boot.packs}
+          stylePacks={boot.stylePacks || []}
           globalKbs={boot.knowledge?.globalKbs || []}
           onClose={() => setShowNewBook(false)}
+          onToast={showToast}
           onCreate={async (payload) => {
             await studio.initBook(payload);
             await refreshBootstrap(false);
             await handleSelectBook(payload.slug);
             showToast(`已创建新书《${payload.title}》`);
+          }}
+          onCocreateDone={async (res) => {
+            await refreshBootstrap(false);
+            await handleSelectBook(res.slug);
+            const firstOutline = res.createdFiles.find((f) => f.startsWith('outlines/'));
+            if (firstOutline) {
+              await openFile(res.slug, firstOutline, firstOutline.replace(/^outlines\/|\.md$/g, ''), false);
+            }
           }}
         />
       )}

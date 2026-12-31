@@ -1,0 +1,51 @@
+{
+  "name": "jinjiang_character",
+  "category": "platform",
+  "label": "晋江细腻人物线",
+  "description": "高敏监控情感套词与直白点题，重潜台词、微心理与关系暗涌，严查工业糖精",
+  "thresholds": {
+    "genre_cliche_warn_count": 2,
+    "inflation_max_per_1k": 1.6
+  },
+  "precision_unit_regex": null,
+  "platform_checks": {
+    "min_chapter_cjk": 1200,
+    "max_para_cjk": 300,
+    "max_long_paras": 3
+  },
+  "add_terms": {
+    "genre_cliches": [
+      "稳稳接住",
+      "心里软成一滩",
+      "宠溺地笑了",
+      "全世界仿佛只剩下他们",
+      "嘴角勾起",
+      "眼底闪过"
+    ]
+  },
+  "remove_terms": {},
+  "writer_guidance": {
+    "core": "重人物心理层次、对话潜台词与关系里的微小位移：让角色把没说出口的情绪藏在改口、停顿、递物件和避开视线的细节里。拒绝工业糖精、直白点题与浮夸宠溺旁白；每章只需推进一寸真实的关系变化或认知松动，留足余韵与呼吸感。",
+    "a2_reminder": "重潜台词与人物微变化，留足情绪留白，远离工业糖精与直白点题总结。"
+  },
+  "audit_checklist": [
+    "情感描写是否落入工业糖精、脸谱化宠溺或“心里软成一滩”等廉价表达？",
+    "对话是否缺乏潜台词与拉扯，变成把心思全倒出来的直白汇报？",
+    "章尾是否强行点题升华，破坏了人物情绪的余韵与留白？"
+  ],
+  "book_scaffolding": {
+    "story_bible_sections": [
+      {
+        "heading": "人物心理弧光与关系位移表",
+        "content": "| 节点/章节 | 表面事件 | 人物内心真实松动 | 尚未说破的话/心结 |\n| :--- | :--- | :--- | :--- |\n| （待填） | | | |"
+      }
+    ],
+    "character_fields": [
+      "说话的潜台词习惯与隐秘脆弱处："
+    ],
+    "cocreate_questions": [
+      "你希望读者读完前三章最先被哪个人物的“微妙反差感”勾住？",
+      "情感基调偏克制酸涩、拉扯试探还是细腻温暖？"
+    ]
+  }
+}

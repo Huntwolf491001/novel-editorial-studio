@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { extractTailSentences } from './format.mjs';
+import { resolveBookPackBundle } from './packs.mjs';
 
 function readTextSafe(filePath) {
   try {
@@ -144,13 +145,16 @@ export function parseCharacters(repoPath, slug) {
  */
 export function getPromptContext(repoPath, slug, bookConfig) {
   const { corePrompt, genreBlocks, selfCheckCard } = loadAuthorSystemPrompts(repoPath);
-  const { anchorsText, samples } = parseStyleAnchors(repoPath, slug);
+  const { anchorsText, permanentAnchors, dynamicInsights, samples } = parseStyleAnchors(repoPath, slug);
   const characters = parseCharacters(repoPath, slug);
   const activePacks = bookConfig?.packs || [];
+  const bundle = resolveBookPackBundle(repoPath, bookConfig);
 
-  const matchedGenreBlocks = activePacks
-    .filter((p) => Boolean(genreBlocks[p]))
-    .map((p) => ({ pack: p, text: genreBlocks[p] }));
+  const matchedGenreBlocks = bundle.writerGuidanceBlock
+    ? [{ pack: 'v2_bundle', text: bundle.writerGuidanceBlock }]
+    : activePacks
+        .filter((p) => Boolean(genreBlocks[p]))
+        .map((p) => ({ pack: p, text: genreBlocks[p] }));
 
   return {
     corePrompt,
@@ -158,7 +162,13 @@ export function getPromptContext(repoPath, slug, bookConfig) {
     allGenreBlocks: genreBlocks,
     selfCheckCard,
     anchorsText,
+    permanentAnchors,
+    dynamicInsights,
     samples,
+    coldStartSample: bundle.coldStartSample,
+    a2GuidanceBlock: bundle.a2GuidanceBlock,
+    auditChecklistBlock: bundle.auditChecklistBlock,
+    stylePack: bundle.stylePack?.name || '',
     characters,
   };
 }

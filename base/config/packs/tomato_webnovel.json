@@ -1,13 +1,23 @@
 {
   "name": "tomato_webnovel",
-  "label": "番茄小说平台节奏包",
-  "description": "针对番茄多维统计审核收紧纯对话连排、对比句与极值词上限，拦截空洞章尾钩子",
+  "category": "platform",
+  "label": "番茄小说平台节奏",
+  "description": "针对番茄多维统计审核收紧纯对话连排、对比句与极值词，监测长段墙、前300字开局与章长均质度",
   "thresholds": {
     "dialogue_pingpong_max": 5,
     "inflation_max_per_1k": 1.8,
     "contrast_max_per_1k": 0.5
   },
   "precision_unit_regex": null,
+  "platform_checks": {
+    "min_chapter_cjk": 800,
+    "max_para_cjk": 260,
+    "max_long_paras": 2,
+    "opening_window_cjk": 300,
+    "opening_max_first_para_cjk": 260,
+    "uniform_length_ratio": 0.05,
+    "uniform_min_chapters": 4
+  },
   "add_terms": {
     "general_ai_cliches": [
       "真正的风暴才刚刚开始",
@@ -16,5 +26,28 @@
       "这一切才刚刚开始"
     ]
   },
-  "remove_terms": {}
+  "remove_terms": {},
+  "writer_guidance": {
+    "core": "前 300 字直接抛具体人物、正在做的事和眼前压力/反常细节，绝不长篇铺垫背景。手机阅读友好：单段控制精炼利落，不写超过 250 字的说明文文字墙；每 4,000–5,000 字一幕在中段安排小转折（便于发布时切为 2,000–2,500 字两章），章末停在具体动作、新麻烦或未完画面上，不用空洞口号吊胃口。",
+    "a2_reminder": "前 300 字直接入戏，保持手机端利落分段，章尾落具体钩子，拒绝“真正的风暴才刚刚开始”等空话。"
+  },
+  "audit_checklist": [
+    "前 300 字是否直接给出具体人物、动作和眼前的麻烦（有无大段背景灌水）？",
+    "是否存在手机端压眼的超长段落墙（非对话单段 >260 字）？",
+    "纯对话连续超过 5 行无动作/环境穿插，是否需要补一笔手头活计？",
+    "章尾钩子是否落在具体事实/麻烦上，而非“命运齿轮/风暴才刚刚开始”等空洞口号？"
+  ],
+  "book_scaffolding": {
+    "story_bible_sections": [
+      {
+        "heading": "番茄节奏与黄金三章核对表",
+        "content": "| 章节 | 前300字抓手 | 本章小高潮/信息增量 | 章尾具体钩子 | 目标字数 |\n| :--- | :--- | :--- | :--- | :--- |\n| Ch01 | （待填） | | | 2200 |\n| Ch02 | （待填） | | | 2200 |\n| Ch03 | （待填） | | | 2200 |"
+      }
+    ],
+    "character_fields": [],
+    "cocreate_questions": [
+      "黄金三章里，第一章前 300 字准备抛什么即时危机或反常画面？",
+      "打算按 2,000–2,500 字单章直出，还是 4,000–5,000 字一幕审批后拆两章发布？"
+    ]
+  }
 }

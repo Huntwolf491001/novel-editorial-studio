@@ -1,48 +1,137 @@
-import { useState } from 'react';
-import { X } from 'lucide-react';
-import type { KnowledgeBaseMeta, PackInfo } from '../types/studio';
+import { useMemo, useState } from 'react';
+import {
+  ArrowLeft,
+  ArrowRight,
+  CheckCircle2,
+  FolderOpen,
+  Loader2,
+  Send,
+  Sparkles,
+  X,
+} from 'lucide-react';
+import type {
+  CocreateFinalizeResult,
+  KnowledgeBaseMeta,
+  PackInfo,
+  StylePackInfo,
+} from '../types/studio';
+import { studio } from '../lib/transport';
 
 interface NewBookModalProps {
   packs: PackInfo[];
+  stylePacks?: StylePackInfo[];
   globalKbs?: KnowledgeBaseMeta[];
   onClose: () => void;
   onCreate: (payload: {
     slug: string;
     title: string;
     packs: string[];
+    stylePack?: string;
     knowledgeBases?: string[];
     writerModel: string;
     platform: string;
   }) => Promise<void>;
+  onCocreateDone?: (result: CocreateFinalizeResult) => Promise<void>;
+  onToast?: (msg: string) => void;
 }
 
-export function NewBookModal({ packs, globalKbs = [], onClose, onCreate }: NewBookModalProps) {
+const PLATFORM_PACK_MAP: Record<string, string> = {
+  番茄小说: 'tomato_webnovel',
+  起点中文网: 'qidian_longform',
+  晋江文学城: 'jinjiang_character',
+};
+
+export function NewBookModal({
+  packs,
+  stylePacks = [],
+  globalKbs = [],
+  onClose,
+  onCreate,
+  onCocreateDone,
+  onToast,
+}: NewBookModalProps) {
+  const [step, setStep] = useState<1 | 2 | 3 | 4>(1);
+
+  // Step 1: Metadata & 3-tier packs
   const [slug, setSlug] = useState('');
   const [title, setTitle] = useState('');
   const [selectedPacks, setSelectedPacks] = useState<string[]>(['urban_realistic']);
+  const [selectedStyle, setSelectedStyle] = useState<string>(stylePacks[0]?.name || 'crisp_realist');
   const [selectedKbs, setSelectedKbs] = useState<string[]>([]);
   const [writerModel, setWriterModel] = useState('Gemini Neon high (Gemini App)');
   const [platform, setPlatform] = useState('番茄小说');
+  const [premise, setPremise] = useState('');
+
+  // Step 2: Co-creation chat
+  const [messages, setMessages] = useState<{ role: 'user' | 'assistant'; text: string }[]>([]);
+  const [chatInput, setChatInput] = useState('');
+  const [chatting, setChatting] = useState(false);
+
+  // Step 3/4: Materializing & done
   const [submitting, setSubmitting] = useState(false);
+  const [doneResult, setDoneResult] = useState<CocreateFinalizeResult | null>(null);
   const [error, setError] = useState('');
+
+  const genrePacks = useMemo(() => packs.filter((p) => (p.category || 'genre') === 'genre'), [packs]);
+  const relationPacks = useMemo(() => packs.filter((p) => p.category === 'relationship'), [packs]);
+  const platformPacks = useMemo(() => packs.filter((p) => p.category === 'platform'), [packs]);
+  const activeStyleObj = useMemo(
+    () => stylePacks.find((s) => s.name === selectedStyle) || null,
+    [stylePacks, selectedStyle]
+  );
+
+  const selectedQuestions = useMemo(() => {
+    const out: string[] = [];
+    for (const p of packs) {
+      if (!selectedPacks.includes(p.name)) continue;
+      for (const q of p.cocreateQuestions || []) {
+        if (q && !out.includes(q)) out.push(q);
+      }
+    }
+    return out;
+  }, [packs, selectedPacks]);
 
   const togglePack = (name: string) => {
     setSelectedPacks((prev) => (prev.includes(name) ? prev.filter((p) => p !== name) : [...prev, name]));
+  };
+
+  const selectPlatformPack = (name: string) => {
+    const platIds = new Set(platformPacks.map((p) => p.name));
+    setSelectedPacks((prev) => {
+      const has = prev.includes(name);
+      const rest = prev.filter((p) => !platIds.has(p));
+      return has ? rest : [...rest, name];
+    });
   };
 
   const toggleKb = (kbSlug: string) => {
     setSelectedKbs((prev) => (prev.includes(kbSlug) ? prev.filter((s) => s !== kbSlug) : [...prev, kbSlug]));
   };
 
-  const handleSubmit = async () => {
+  const handlePlatformChange = (val: string) => {
+    setPlatform(val);
+    const mapped = PLATFORM_PACK_MAP[val];
+    if (mapped && platformPacks.some((p) => p.name === mapped)) {
+      const platIds = new Set(platformPacks.map((p) => p.name));
+      setSelectedPacks((prev) => [...prev.filter((p) => !platIds.has(p)), mapped]);
+    }
+  };
+
+  const validateBasic = () => {
     if (!/^[a-zA-Z0-9_-]+$/.test(slug.trim())) {
       setError('书目英文标识 slug 只能包含字母、数字、下划线或连字符');
-      return;
+      return false;
     }
     if (!title.trim()) {
       setError('请填写书名');
-      return;
+      return false;
     }
+    setError('');
+    return true;
+  };
+
+  const handleQuickCreate = async () => {
+    if (!validateBasic()) return;
     setSubmitting(true);
     setError('');
     try {
@@ -50,6 +139,7 @@ export function NewBookModal({ packs, globalKbs = [], onClose, onCreate }: NewBo
         slug: slug.trim(),
         title: title.trim(),
         packs: selectedPacks,
+        stylePack: selectedStyle,
         knowledgeBases: selectedKbs,
         writerModel,
         platform,
@@ -62,79 +152,387 @@ export function NewBookModal({ packs, globalKbs = [], onClose, onCreate }: NewBo
     }
   };
 
+  const handleGoCocreate = async () => {
+    if (!validateBasic()) return;
+    setStep(2);
+    if (messages.length === 0 && premise.trim()) {
+      await sendCocreateMsg(premise.trim(), true);
+    }
+  };
+
+  const sendCocreateMsg = async (text: string, isInitialPremise = false) => {
+    const clean = text.trim();
+    if (!clean || chatting) return;
+    setChatting(true);
+    setError('');
+    const nextHistory = isInitialPremise ? [] : messages;
+    const displayUserMsg = isInitialPremise ? `我的初始脑洞：\n${clean}` : clean;
+    setMessages((prev) => [...prev, { role: 'user', text: displayUserMsg }]);
+    if (!isInitialPremise) setChatInput('');
+    try {
+      const res = await studio.cocreateChat({
+        title: title.trim(),
+        packs: selectedPacks,
+        stylePack: selectedStyle,
+        knowledgeBases: selectedKbs,
+        premise: premise.trim() || clean,
+        history: nextHistory,
+        userMessage: clean,
+      });
+      setMessages((prev) => [...prev, { role: 'assistant', text: res.reply }]);
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setChatting(false);
+    }
+  };
+
+  const handleMaterialize = async () => {
+    if (!validateBasic()) return;
+    setStep(3);
+    setSubmitting(true);
+    setError('');
+    try {
+      const res = await studio.cocreateFinalize({
+        slug: slug.trim(),
+        title: title.trim(),
+        packs: selectedPacks,
+        stylePack: selectedStyle,
+        knowledgeBases: selectedKbs,
+        writerModel,
+        platform,
+        premise: premise.trim(),
+        conversation: messages,
+      });
+      setDoneResult(res);
+      setStep(4);
+      onToast?.(`已生成《${res.title}》全套开书工程`);
+    } catch (err) {
+      setError((err as Error).message);
+      setStep(2);
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
   return (
     <div className="modal-backdrop" onClick={onClose}>
-      <div className="modal" onClick={(e) => e.stopPropagation()}>
+      <div className="modal" style={{ width: 'min(880px, 96vw)', maxHeight: '92vh' }} onClick={(e) => e.stopPropagation()}>
         <div className="modal-header">
-          <span>新建独立书目工作区（init_book.py）</span>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+            <Sparkles size={16} color="var(--accent)" />
+            <span>新建书目与开书共创向导</span>
+            <span className="badge badge-muted" style={{ fontSize: 10.5 }}>
+              {step === 1 ? '1/4 三层配置' : step === 2 ? '2/4 共创大纲' : step === 3 ? '3/4 自动落盘' : '4/4 开书就绪'}
+            </span>
+          </div>
           <button className="btn btn-ghost" onClick={onClose}><X size={16} /></button>
         </div>
-        <div className="modal-body">
+
+        <div className="modal-body" style={{ overflowY: 'auto' }}>
           {error && <div className="alert-banner danger" style={{ borderRadius: 6 }}>{error}</div>}
-          <div className="form-grid">
-            <div>
-              <label className="field-label">目录标识 slug *</label>
-              <input className="input" placeholder="如：city_case" value={slug} onChange={(e) => setSlug(e.target.value)} />
-            </div>
-            <div>
-              <label className="field-label">书名 *</label>
-              <input className="input" placeholder="如：示例悬疑书名" value={title} onChange={(e) => setTitle(e.target.value)} />
-            </div>
-            <div>
-              <label className="field-label">执笔 AI 模型</label>
-              <input className="input" value={writerModel} onChange={(e) => setWriterModel(e.target.value)} />
-            </div>
-            <div>
-              <label className="field-label">目标平台</label>
-              <input className="input" value={platform} onChange={(e) => setPlatform(e.target.value)} />
-            </div>
-          </div>
 
-          <div>
-            <label className="field-label">选择叠加的题材 / 平台规则包</label>
-            <div className="pack-grid">
-              {packs.map((p) => {
-                const selected = selectedPacks.includes(p.name);
-                return (
-                  <div key={p.name} className={`pack-card ${selected ? 'selected' : ''}`} onClick={() => togglePack(p.name)}>
-                    <input type="checkbox" checked={selected} readOnly style={{ marginTop: 2 }} />
-                    <div>
-                      <div style={{ fontWeight: 600, fontSize: 12 }}>{p.label}</div>
-                      <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>{p.description}</div>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          </div>
+          {step === 1 && (
+            <>
+              <div className="form-grid">
+                <div>
+                  <label className="field-label">目录标识 slug *</label>
+                  <input className="input" placeholder="如：city_case" value={slug} onChange={(e) => setSlug(e.target.value)} />
+                </div>
+                <div>
+                  <label className="field-label">书名 *</label>
+                  <input className="input" placeholder="如：示例新书名" value={title} onChange={(e) => setTitle(e.target.value)} />
+                </div>
+                <div>
+                  <label className="field-label">执笔 AI 模型</label>
+                  <input className="input" value={writerModel} onChange={(e) => setWriterModel(e.target.value)} />
+                </div>
+                <div>
+                  <label className="field-label">目标平台（自动联动节奏包）</label>
+                  <input className="input" list="moshu-platforms" value={platform} onChange={(e) => handlePlatformChange(e.target.value)} />
+                  <datalist id="moshu-platforms">
+                    <option value="番茄小说" />
+                    <option value="起点中文网" />
+                    <option value="晋江文学城" />
+                  </datalist>
+                </div>
+              </div>
 
-          {globalKbs.length > 0 && (
-            <div>
-              <label className="field-label">挂载全局知识库（可选，可多选）</label>
-              <div className="pack-grid">
-                {globalKbs.map((kb) => {
-                  const selected = selectedKbs.includes(kb.slug);
-                  return (
-                    <div key={kb.slug} className={`pack-card ${selected ? 'selected' : ''}`} onClick={() => toggleKb(kb.slug)}>
-                      <input type="checkbox" checked={selected} readOnly style={{ marginTop: 2 }} />
-                      <div>
-                        <div style={{ fontWeight: 600, fontSize: 12 }}>{kb.name}</div>
-                        <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>
-                          {kb.description || `${kb.docCount} 词条`}
+              <div>
+                <label className="field-label">第二层｜世界观与题材约束包（可多选叠加，管常识边界与冲突源）</label>
+                <div className="pack-grid">
+                  {genrePacks.map((p) => {
+                    const selected = selectedPacks.includes(p.name);
+                    return (
+                      <div key={p.name} className={`pack-card ${selected ? 'selected' : ''}`} onClick={() => togglePack(p.name)}>
+                        <input type="checkbox" checked={selected} readOnly style={{ marginTop: 2 }} />
+                        <div>
+                          <div style={{ fontWeight: 600, fontSize: 12 }}>{p.label}</div>
+                          <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>{p.description}</div>
                         </div>
                       </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {relationPacks.length > 0 && (
+                <div>
+                  <label className="field-label">第二层｜情感 / 关系线子包（可选叠加）</label>
+                  <div className="pack-grid">
+                    {relationPacks.map((p) => {
+                      const selected = selectedPacks.includes(p.name);
+                      return (
+                        <div key={p.name} className={`pack-card ${selected ? 'selected' : ''}`} onClick={() => togglePack(p.name)}>
+                          <input type="checkbox" checked={selected} readOnly style={{ marginTop: 2 }} />
+                          <div>
+                            <div style={{ fontWeight: 600, fontSize: 12 }}>{p.label}</div>
+                            <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>{p.description}</div>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {platformPacks.length > 0 && (
+                <div>
+                  <label className="field-label">第二层｜平台节奏包（单选，管章长/开局/段落结构）</label>
+                  <div className="pack-grid">
+                    {platformPacks.map((p) => {
+                      const selected = selectedPacks.includes(p.name);
+                      return (
+                        <div key={p.name} className={`pack-card ${selected ? 'selected' : ''}`} onClick={() => selectPlatformPack(p.name)}>
+                          <input type="radio" checked={selected} readOnly style={{ marginTop: 2 }} />
+                          <div>
+                            <div style={{ fontWeight: 600, fontSize: 12 }}>{p.label}</div>
+                            <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>{p.description}</div>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {stylePacks.length > 0 && (
+                <div>
+                  <label className="field-label">第三层｜文风语感包（单选，管文字质感与软阈值；你改稿后自动让位给个人风格）</label>
+                  <div className="pack-grid">
+                    {stylePacks.map((s) => {
+                      const selected = selectedStyle === s.name;
+                      return (
+                        <div key={s.name} className={`pack-card ${selected ? 'selected' : ''}`} onClick={() => setSelectedStyle(s.name)}>
+                          <input type="radio" checked={selected} readOnly style={{ marginTop: 2 }} />
+                          <div>
+                            <div style={{ fontWeight: 600, fontSize: 12 }}>{s.label}</div>
+                            <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>{s.description}</div>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                  {activeStyleObj?.microSample && (
+                    <div className="card" style={{ marginTop: 8, padding: '8px 10px', fontSize: 11.5, background: 'var(--bg-subtle)' }}>
+                      <div style={{ fontWeight: 600, marginBottom: 4, color: 'var(--text-secondary)' }}>
+                        冷启动微样本预览（{activeStyleObj.label}）
+                      </div>
+                      <div style={{ whiteSpace: 'pre-wrap', lineHeight: 1.65, color: 'var(--text-primary)' }}>
+                        {activeStyleObj.microSample.text}
+                      </div>
                     </div>
-                  );
-                })}
+                  )}
+                </div>
+              )}
+
+              {globalKbs.length > 0 && (
+                <div>
+                  <label className="field-label">挂载全局知识库（可选，可多选）</label>
+                  <div className="pack-grid">
+                    {globalKbs.map((kb) => {
+                      const selected = selectedKbs.includes(kb.slug);
+                      return (
+                        <div key={kb.slug} className={`pack-card ${selected ? 'selected' : ''}`} onClick={() => toggleKb(kb.slug)}>
+                          <input type="checkbox" checked={selected} readOnly style={{ marginTop: 2 }} />
+                          <div>
+                            <div style={{ fontWeight: 600, fontSize: 12 }}>{kb.name}</div>
+                            <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>
+                              {kb.description || `${kb.docCount} 词条`}
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              <div>
+                <label className="field-label">一句话脑洞 / 核心梗（可选，填了进下一步直接和反重力开聊）</label>
+                <textarea
+                  className="textarea"
+                  rows={2}
+                  placeholder="例如：写一个双男主都市悬疑搭档，一人是退居幕后的旧物修复师，一人是查案碰壁的基层干警……"
+                  value={premise}
+                  onChange={(e) => setPremise(e.target.value)}
+                />
+              </div>
+            </>
+          )}
+
+          {step === 2 && (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+              {selectedQuestions.length > 0 && (
+                <div className="card" style={{ padding: '8px 11px', fontSize: 11.5, background: 'var(--bg-subtle)' }}>
+                  <div style={{ fontWeight: 600, marginBottom: 4 }}>已选外挂包建议敲定的设计问题：</div>
+                  <ul style={{ margin: 0, paddingLeft: 18, color: 'var(--text-secondary)', lineHeight: 1.55 }}>
+                    {selectedQuestions.slice(0, 6).map((q, i) => (
+                      <li key={i}>{q}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+
+              <div
+                style={{
+                  border: '1px solid var(--border)',
+                  borderRadius: 8,
+                  padding: 10,
+                  minHeight: 220,
+                  maxHeight: 360,
+                  overflowY: 'auto',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 8,
+                }}
+              >
+                {messages.length === 0 ? (
+                  <div style={{ color: 'var(--text-muted)', fontSize: 12, textAlign: 'center', margin: 'auto' }}>
+                    在下方输入你的灵感或回答上面任意问题，反重力会帮你收拢成大纲骨架、角色关系与黄金三章。
+                  </div>
+                ) : (
+                  messages.map((m, idx) => (
+                    <div
+                      key={idx}
+                      style={{
+                        alignSelf: m.role === 'user' ? 'flex-end' : 'flex-start',
+                        maxWidth: '88%',
+                        padding: '8px 11px',
+                        borderRadius: 8,
+                        fontSize: 12.5,
+                        lineHeight: 1.6,
+                        whiteSpace: 'pre-wrap',
+                        background: m.role === 'user' ? 'var(--accent-soft)' : 'var(--bg-subtle)',
+                        border: '1px solid var(--border)',
+                      }}
+                    >
+                      {m.text}
+                    </div>
+                  ))
+                )}
+                {chatting && (
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, color: 'var(--text-muted)' }}>
+                    <Loader2 size={13} className="spin" /> 反重力正在推演大纲骨架…
+                  </div>
+                )}
+              </div>
+
+              <div style={{ display: 'flex', gap: 8 }}>
+                <textarea
+                  className="textarea"
+                  rows={2}
+                  style={{ flex: 1 }}
+                  placeholder="继续补充设定、调整冲突或回答反重力的提问…（Ctrl+Enter 发送）"
+                  value={chatInput}
+                  onChange={(e) => setChatInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+                      e.preventDefault();
+                      sendCocreateMsg(chatInput);
+                    }
+                  }}
+                />
+                <button className="btn btn-primary" disabled={chatting || !chatInput.trim()} onClick={() => sendCocreateMsg(chatInput)}>
+                  <Send size={13} /> 发送
+                </button>
+              </div>
+            </div>
+          )}
+
+          {step === 3 && (
+            <div style={{ padding: '48px 16px', textAlign: 'center', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 12 }}>
+              <Loader2 size={28} className="spin" color="var(--accent)" />
+              <div style={{ fontWeight: 600 }}>正在汇总共创定案并生成《{title}》整套工程…</div>
+              <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
+                将自动写入 story_bible.md、character_voices.md、volumes.json、前 3 章细纲、初始记忆与 Gemini 笔记本源包。
+              </div>
+            </div>
+          )}
+
+          {step === 4 && doneResult && (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+              <div className="alert-banner ok" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <CheckCircle2 size={16} />
+                <span>新书《{doneResult.title}》开书就绪！{doneResult.blueprintSummary}</span>
+              </div>
+              <div className="card" style={{ padding: '10px 12px', fontSize: 12 }}>
+                <div style={{ fontWeight: 600, marginBottom: 6 }}>已自动生成文件：</div>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                  {doneResult.createdFiles.map((f) => (
+                    <code key={f} style={{ fontSize: 11, padding: '2px 6px', borderRadius: 4, background: 'var(--bg-subtle)' }}>
+                      {f}
+                    </code>
+                  ))}
+                </div>
+              </div>
+              <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
+                Gemini 网页版笔记本源包已同步导出至：<code>{doneResult.notebookPackPath}</code>
               </div>
             </div>
           )}
         </div>
+
         <div className="modal-footer">
-          <button className="btn" onClick={onClose}>取消</button>
-          <button className="btn btn-primary" onClick={handleSubmit} disabled={submitting}>
-            {submitting ? '创建中...' : '创建独立书目'}
-          </button>
+          {step === 1 && (
+            <>
+              <button className="btn" onClick={onClose}>取消</button>
+              <button className="btn" onClick={handleQuickCreate} disabled={submitting}>
+                {submitting ? '创建中...' : '快速建空白书'}
+              </button>
+              <button className="btn btn-primary" onClick={handleGoCocreate}>
+                下一步：共创大纲 <ArrowRight size={13} />
+              </button>
+            </>
+          )}
+
+          {step === 2 && (
+            <>
+              <button className="btn" onClick={() => setStep(1)}>
+                <ArrowLeft size={13} /> 返回改配置
+              </button>
+              <button className="btn btn-primary" disabled={submitting || chatting} onClick={handleMaterialize}>
+                <Sparkles size={13} /> 确认骨架，一键落盘整书
+              </button>
+            </>
+          )}
+
+          {step === 4 && doneResult && (
+            <>
+              <button className="btn" onClick={() => studio.revealInFolder(doneResult.notebookPackPath)}>
+                <FolderOpen size={13} /> 显示 Gemini 笔记本源包
+              </button>
+              <button
+                className="btn btn-primary"
+                onClick={async () => {
+                  await onCocreateDone?.(doneResult);
+                  onClose();
+                }}
+              >
+                进入新书并打开第 1 章细纲
+              </button>
+            </>
+          )}
         </div>
       </div>
     </div>

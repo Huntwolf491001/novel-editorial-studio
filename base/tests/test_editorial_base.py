@@ -27,7 +27,18 @@ EXPECTED_PACKS = {
     "mystery_thriller",
     "historical_court",
     "romance_emotion",
+    "bl_dual_lead",
     "tomato_webnovel",
+    "qidian_longform",
+    "jinjiang_character",
+}
+
+EXPECTED_STYLE_PACKS = {
+    "crisp_realist",
+    "delicate_lyrical",
+    "lively_colloquial",
+    "restrained_classical",
+    "punchy_fastpace",
 }
 
 
@@ -502,6 +513,75 @@ class TestEditorialBase(unittest.TestCase):
             ch.write_text("阿林推门进了屋子，桌上放着半杯凉茶。", encoding="utf-8")
             rep = prescan.build_report(ch, rules, names=["阿林", "未出场角色甲"], scene_names=["阿林"])
             self.assertEqual(rep["guardrails"]["names_missing"], [])
+
+    def test_v21_three_tier_packs_styles_and_platform_checks(self) -> None:
+        styles_dir = ROOT / "config" / "styles"
+        style_items = list_packs.list_style_packs(styles_dir)
+        self.assertEqual({s["name"] for s in style_items}, EXPECTED_STYLE_PACKS)
+
+        # Tier-3 style differentiation: delicate_lyrical loosens soft_adverbs & similes vs crisp_realist
+        crisp_rules, crisp_meta = prescan.load_merged_rules(
+            BASE_RULES, PACKS_DIR, ["urban_realistic"], styles_dir=styles_dir, style_pack="crisp_realist"
+        )
+        lyrical_rules, lyrical_meta = prescan.load_merged_rules(
+            BASE_RULES, PACKS_DIR, ["urban_realistic"], styles_dir=styles_dir, style_pack="delicate_lyrical"
+        )
+        self.assertEqual(crisp_meta["style_pack"], "crisp_realist")
+        self.assertEqual(lyrical_meta["style_pack"], "delicate_lyrical")
+        self.assertLess(
+            crisp_rules["normal_word_families"]["soft_adverbs"]["max_per_1k"],
+            lyrical_rules["normal_word_families"]["soft_adverbs"]["max_per_1k"],
+        )
+        self.assertLess(
+            crisp_rules["thresholds"]["simile_max_per_1k"],
+            lyrical_rules["thresholds"]["simile_max_per_1k"],
+        )
+
+        # BL dual lead pack
+        bl_rules, _ = prescan.load_merged_rules(BASE_RULES, PACKS_DIR, ["bl_dual_lead"])
+        bl_pp = prescan.analyze_pain_points("他喉结滚动，对方也喉结滚动。", bl_rules)
+        self.assertIn("喉结滚动", bl_pp["M7_cliches"]["genre_overused"])
+
+        # Tomato platform checks: long paragraph wall, opening wall & uniform 4-chapter length
+        tw_rules, _ = prescan.load_merged_rules(BASE_RULES, PACKS_DIR, ["tomato_webnovel"])
+        long_para = "这是一个很长的纯叙述段落用于测试移动端长段墙检测是否正常工作。" * 14
+        tw_text = f"{long_para}\n\n{long_para}\n\n短句收尾。"
+        with tempfile.TemporaryDirectory() as tmpdir:
+            td = Path(tmpdir)
+            cur = td / "ch04.md"
+            cur.write_text(tw_text, encoding="utf-8")
+            hist_paths = []
+            for i in range(1, 4):
+                hp = td / f"ch0{i}.md"
+                hp.write_text("普通正文长度测试段落用于模拟均匀字数。" * 52, encoding="utf-8")
+                hist_paths.append(hp)
+            rep = prescan.build_report(cur, tw_rules, history_paths=hist_paths)
+            plat = rep["pain_points"]["V2_structure"]["platform"]
+            self.assertTrue(plat["alert"])
+            self.assertTrue(len(plat["long_paras"]) >= 2)
+            self.assertTrue(plat["opening_wall"])
+
+            # init_book.py --style-pack scaffolds story_bible sections, character fields & style anchors
+            fake_root = td / "repo"
+            shutil.copytree(ROOT / "config", fake_root / "config")
+            shutil.copytree(ROOT / "templates", fake_root / "templates")
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                rc = init_book.main([
+                    "--book", "bl_furry_demo",
+                    "--title", "双男主测试",
+                    "--packs", "furry_beastfolk,bl_dual_lead,tomato_webnovel",
+                    "--style-pack", "delicate_lyrical",
+                    "--root", str(fake_root),
+                ])
+            self.assertEqual(rc, 0)
+            bd = fake_root / "books" / "bl_furry_demo"
+            cfg = json.loads((bd / "book_config.json").read_text(encoding="utf-8"))
+            self.assertEqual(cfg["style_pack"], "delicate_lyrical")
+            self.assertIn("物种生理与日常器物适配表", (bd / "story_bible.md").read_text(encoding="utf-8"))
+            self.assertIn("双主关系张力梯度与边界表", (bd / "story_bible.md").read_text(encoding="utf-8"))
+            self.assertIn("物种与体表记号", (bd / "character_voices.md").read_text(encoding="utf-8"))
+            self.assertIn("细腻阴柔抒情", (bd / "style_anchors.md").read_text(encoding="utf-8"))
 
     def test_zero_private_or_secret_leaks(self) -> None:
         forbidden = (

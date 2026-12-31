@@ -32,11 +32,13 @@ def init_book(
     writer_model: str,
     platform: str,
     force: bool = False,
+    style_pack: str = "",
 ) -> Path:
     if not SLUG_RE.match(slug):
         raise ValueError(f"Invalid book slug '{slug}': use only letters, digits, '_' and '-'.")
 
     packs_dir = root / "config" / "packs"
+    pack_datas: list[dict] = []
     for pname in packs:
         pack_file = packs_dir / f"{pname}.json"
         if not pack_file.is_file():
@@ -44,6 +46,19 @@ def init_book(
             raise ValueError(
                 f"Unknown rule pack '{pname}'. Available packs: {', '.join(available)}"
             )
+        pack_datas.append(json.loads(pack_file.read_text(encoding="utf-8")))
+
+    style_pack = (style_pack or "").strip()
+    style_data: dict | None = None
+    if style_pack:
+        styles_dir = root / "config" / "styles"
+        style_file = styles_dir / f"{style_pack}.json"
+        if not style_file.is_file():
+            available_styles = sorted(p.stem for p in styles_dir.glob("*.json")) if styles_dir.is_dir() else []
+            raise ValueError(
+                f"Unknown style pack '{style_pack}'. Available styles: {', '.join(available_styles)}"
+            )
+        style_data = json.loads(style_file.read_text(encoding="utf-8"))
 
     book_dir = root / "books" / slug
     if book_dir.exists() and any(book_dir.iterdir()) and not force:
@@ -94,6 +109,7 @@ def init_book(
         "pov_mode": "third_limited",
         "target_words": "4000-5000",
         "packs": packs,
+        "style_pack": style_pack,
         "knowledge_bases": [],
         "thresholds": {},
         "precision_allowlist": [],
@@ -124,6 +140,41 @@ def init_book(
             rendered = lines[0] + "\n\n" + header_banner + "\n".join(lines[1:]).lstrip("\n") + "\n"
         else:
             rendered = header_banner + body
+
+        # Auto-append Tier-2 pack scaffolding & Tier-3 style pack cold-start anchors
+        if doc_name == "story_bible.md":
+            extra_sections: list[str] = []
+            for pdata in pack_datas:
+                scaf = (pdata.get("book_scaffolding") or {}).get("story_bible_sections") or []
+                for sec in scaf:
+                    heading = (sec.get("heading") or "").strip()
+                    content = (sec.get("content") or "").strip()
+                    if heading and content:
+                        extra_sections.append(f"\n## {heading}（来自 `{pdata.get('name', '')}`）\n\n{content}\n")
+            if extra_sections:
+                rendered = rendered.rstrip() + "\n" + "".join(extra_sections)
+
+        if doc_name == "character_voices.md":
+            extra_fields: list[str] = []
+            for pdata in pack_datas:
+                for field in (pdata.get("book_scaffolding") or {}).get("character_fields") or []:
+                    ft = str(field).strip()
+                    if ft:
+                        extra_fields.append(f"- **{ft}**（待填）")
+            if extra_fields:
+                rendered = rendered.rstrip() + "\n\n### 外挂包专属角色字段\n" + "\n".join(extra_fields) + "\n"
+
+        if doc_name == "style_anchors.md" and style_data:
+            bullets = [f"- {b}" for b in (style_data.get("style_anchors_bullets") or []) if str(b).strip()]
+            if bullets:
+                s_label = style_data.get("label", style_pack)
+                rendered = (
+                    rendered.rstrip()
+                    + f"\n\n### 文风语感包冷启动锚点（{s_label} / `{style_pack}`）\n"
+                    + "\n".join(bullets)
+                    + "\n"
+                )
+
         (book_dir / doc_name).write_text(rendered, encoding="utf-8")
 
     return book_dir
@@ -135,6 +186,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--book", required=True, help="Directory slug (letters, digits, '_' or '-')")
     parser.add_argument("--title", required=True, help="Book title")
     parser.add_argument("--packs", default="", help="Comma-separated rule pack names (see scripts/list_packs.py)")
+    parser.add_argument("--style-pack", default="", help="Tier-3 style pack name under config/styles/")
     parser.add_argument("--writer-model", default="Gemini Neon high (Gemini App)", help="Drafting AI model name")
     parser.add_argument("--platform", default="番茄小说", help="Target publishing platform")
     parser.add_argument("--root", type=Path, default=repo_root, help="Repository root directory")
@@ -144,7 +196,14 @@ def main(argv: list[str] | None = None) -> int:
     packs = _parse_packs(args.packs)
     try:
         book_dir = init_book(
-            args.root, args.book, args.title, packs, args.writer_model, args.platform, force=args.force
+            args.root,
+            args.book,
+            args.title,
+            packs,
+            args.writer_model,
+            args.platform,
+            force=args.force,
+            style_pack=args.style_pack,
         )
     except (ValueError, FileExistsError) as exc:
         print(f"Error: {exc}", file=sys.stderr)

@@ -1,0 +1,46 @@
+{
+  "name": "qidian_longform",
+  "category": "platform",
+  "label": "起点厚重长篇节奏",
+  "description": "重长线逻辑、设定自洽与“铺垫→过程→余波”，监测单段设定墙与无代价推进",
+  "thresholds": {
+    "contrast_max_per_1k": 0.55
+  },
+  "precision_unit_regex": null,
+  "platform_checks": {
+    "min_chapter_cjk": 1200,
+    "max_para_cjk": 320,
+    "max_long_paras": 2,
+    "opening_window_cjk": 350,
+    "opening_max_first_para_cjk": 320
+  },
+  "add_terms": {
+    "general_ai_cliches": [
+      "真正的风暴才刚刚开始",
+      "命运的齿轮开始转动"
+    ]
+  },
+  "remove_terms": {},
+  "writer_guidance": {
+    "core": "长篇重厚重感、因果链与世界观自洽：每个核心事件严格走完“铺垫→过程→余波”，冲突必须带来不可逆的真实代价（伤势、消耗、人情债、敌意或局势变化）。拒绝设定报菜名和模板化打脸爽点，让世界观从人物谋生、规矩摩擦与细节磨损里自然展开，节奏张弛有度。",
+    "a2_reminder": "严守因果链与铺垫→过程→余波，关键冲突留真实代价，避免设定报菜名与廉价打脸套路。"
+  },
+  "audit_checklist": [
+    "本章核心冲突是否有扎实的铺垫→过程→余波，而非大纲式跳步？",
+    "有无脱离当前危机的设定报菜名、境界表或势力说明书倾倒？",
+    "冲突结束是否留下了可追踪到后续章节的真实代价或局势变动？"
+  ],
+  "book_scaffolding": {
+    "story_bible_sections": [
+      {
+        "heading": "分卷大高潮与代价路线图",
+        "content": "| 卷次 | 核心矛盾 | 阶段高潮事件 | 不可逆代价与局势改变 | 卷末新悬念 |\n| :--- | :--- | :--- | :--- | :--- |\n| 第一卷 | （待填） | | | |"
+      }
+    ],
+    "character_fields": [],
+    "cocreate_questions": [
+      "第一卷的阶段大高潮是什么，它如何把主角推入更深一层的局势？",
+      "本书最能支撑 100 章以上长连载的核心悬念或成长主轴是什么？"
+    ]
+  }
+}

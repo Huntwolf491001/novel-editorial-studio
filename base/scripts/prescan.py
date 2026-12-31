@@ -73,6 +73,9 @@ def _apply_override(rules: dict[str, Any], override: dict[str, Any]) -> None:
                     fval.get("add_terms", []),
                     fval.get("remove_terms", []),
                 )
+    if override.get("platform_checks"):
+        pc = rules.setdefault("platform_checks", {})
+        pc.update(override["platform_checks"])
     add_terms = override.get("add_terms") or {}
     remove_terms = override.get("remove_terms") or {}
     all_keys = set(add_terms.keys()) | set(remove_terms.keys())
@@ -90,12 +93,25 @@ def load_merged_rules(
     packs_dir: Path,
     pack_names: list[str] | None = None,
     book_config_path: Path | None = None,
+    styles_dir: Path | None = None,
+    style_pack: str | None = None,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
-    """Merge base rules + requested packs + optional single-book config."""
+    """Merge rules in strict 3-tier order:
+    base -> Tier-3 style_pack -> Tier-2 packs (genre/relationship/platform) -> Tier-1 book_config.
+    """
     rules = copy.deepcopy(json.loads(base_path.read_text(encoding="utf-8")))
     book_cfg: dict[str, Any] = {}
     if book_config_path:
         book_cfg = json.loads(book_config_path.read_text(encoding="utf-8"))
+
+    resolved_styles_dir = styles_dir if styles_dir is not None else (packs_dir.parent / "styles")
+    active_style_pack = (style_pack or book_cfg.get("style_pack") or "").strip()
+    if active_style_pack and resolved_styles_dir.is_dir():
+        style_file = resolved_styles_dir / f"{active_style_pack}.json"
+        if not style_file.is_file():
+            raise FileNotFoundError(f"Style pack not found: {style_file}")
+        style_data = json.loads(style_file.read_text(encoding="utf-8"))
+        _apply_override(rules, style_data)
 
     # Combine packs from book_config (first) and CLI flags (deduped in order).
     active_packs: list[str] = []
@@ -117,6 +133,7 @@ def load_merged_rules(
     meta = {
         "book_title": book_cfg.get("title"),
         "active_packs": active_packs,
+        "style_pack": active_style_pack,
         "required_names": list(book_cfg.get("required_names", [])),
         "required_terms": list(book_cfg.get("required_terms", [])),
     }
@@ -791,6 +808,63 @@ def compare_with_before(
     }
 
 
+def _analyze_platform_checks(
+    text: str,
+    lines: list[str],
+    rules: dict[str, Any],
+    history_texts: list[tuple[str, str]] | None = None,
+) -> dict[str, Any] | None:
+    pc = rules.get("platform_checks") or {}
+    if not pc:
+        return None
+    chars = cjk_count(text)
+    min_cjk = int(pc.get("min_chapter_cjk", 800))
+    long_paras: list[dict[str, Any]] = []
+    opening_wall = False
+    uniform_alert = False
+    uniform_detail = ""
+
+    if chars >= min_cjk:
+        max_para_cjk = int(pc.get("max_para_cjk", 260))
+        max_long_paras = int(pc.get("max_long_paras", 2))
+        for idx, ln in enumerate(lines, start=1):
+            s = ln.strip()
+            if not s or s.startswith(DIALOGUE_LINE_START):
+                continue
+            plen = cjk_count(s)
+            if plen > max_para_cjk:
+                long_paras.append({"line": idx, "cjk": plen, "snippet": s[:32] + "…"})
+        if len(long_paras) < max_long_paras:
+            long_paras = []
+
+        op_max = int(pc.get("opening_max_first_para_cjk", 0) or 0)
+        if op_max > 0:
+            non_empty = [ln.strip() for ln in lines if ln.strip()]
+            if non_empty:
+                first_p = non_empty[0]
+                if cjk_count(first_p) > op_max and not QUOTE_RE.search(first_p):
+                    opening_wall = True
+
+    u_min = int(pc.get("uniform_min_chapters", 0) or 0)
+    u_ratio = float(pc.get("uniform_length_ratio", 0.05) or 0.05)
+    if u_min >= 3 and history_texts and chars >= min_cjk:
+        recent_lens = [cjk_count(body) for _, body in history_texts[-(u_min - 1) :]] + [chars]
+        if len(recent_lens) >= u_min and all(x >= min_cjk for x in recent_lens):
+            avg = sum(recent_lens) / len(recent_lens)
+            if avg > 0 and all(abs(x - avg) / avg <= u_ratio for x in recent_lens):
+                uniform_alert = True
+                uniform_detail = f"近 {len(recent_lens)} 章字数高度均齐（均值约 {int(round(avg))} 字，波动均 ≤{int(u_ratio*100)}%）"
+
+    alert = bool(long_paras) or opening_wall or uniform_alert
+    return {
+        "alert": alert,
+        "long_paras": long_paras,
+        "opening_wall": opening_wall,
+        "uniform_alert": uniform_alert,
+        "uniform_detail": uniform_detail,
+    }
+
+
 def build_report(
     file_path: Path,
     rules: dict[str, Any],
@@ -807,11 +881,17 @@ def build_report(
     if scene_names:
         active_meta["scene_names"] = list(scene_names)
     ignore_terms = list(names or []) + list(scene_names or [])
+    pain_points = analyze_pain_points(text, rules)
+    plat = _analyze_platform_checks(text, text.splitlines(), rules, history_texts)
+    if plat and "V2_structure" in pain_points:
+        pain_points["V2_structure"]["platform"] = plat
+        if plat["alert"]:
+            pain_points["V2_structure"]["alert"] = True
     report: dict[str, Any] = {
         "file": str(file_path),
         "meta": active_meta,
         "metrics": analyze_metrics(text, rules),
-        "pain_points": analyze_pain_points(text, rules),
+        "pain_points": pain_points,
         "cross_chapter": analyze_cross_chapter(text, history_texts, rules, ignore_terms=ignore_terms),
     }
     if check_names or terms:
@@ -972,6 +1052,16 @@ def render_markdown(report: dict[str, Any], rules: dict[str, Any]) -> str:
             lines.append(f"- **独行短段连排** [黄灯]：{v2s['short_para_runs']['count']} 组")
             for r in v2s["short_para_runs"]["runs"][:3]:
                 lines.append(f"  - L{r['start_line']}-L{r['end_line']}（{r['count']}段）：{r['sample']}")
+        plat = v2s.get("platform")
+        if plat and plat.get("alert"):
+            if plat.get("long_paras"):
+                lines.append(f"- **平台长段墙** [黄灯]：{len(plat['long_paras'])} 段过长（移动端阅读易压眼）")
+                for lp in plat["long_paras"][:4]:
+                    lines.append(f"  - L{lp['line']}（{lp['cjk']}字）：{lp['snippet']}")
+            if plat.get("opening_wall"):
+                lines.append("- **前300字开局灌水墙** [黄灯]：首段偏长且无对话切入，建议拆短直入冲突")
+            if plat.get("uniform_alert"):
+                lines.append(f"- **章长均质度预警** [黄灯]：{plat['uniform_detail']}，建议随戏份自然起伏")
 
     if "guardrails" in report:
         g = report["guardrails"]
@@ -1030,7 +1120,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("file", type=Path, help="Target chapter text/markdown file")
     parser.add_argument("--config", type=Path, default=default_config, help="Path to rules.base.json")
     parser.add_argument("--packs-dir", type=Path, default=default_packs_dir, help="Directory containing pack JSON files")
+    parser.add_argument("--styles-dir", type=Path, default=repo_root / "config" / "styles", help="Directory containing style pack JSON files")
     parser.add_argument("--packs", type=str, default=None, help="Comma-separated rule pack names")
+    parser.add_argument("--style-pack", type=str, default=None, help="Tier-3 style pack name")
     parser.add_argument("--book-config", type=Path, default=None, help="Path to books/<slug>/book_config.json")
     parser.add_argument("--before", type=Path, default=None, help="Previous draft for delta & P6 spike check")
     parser.add_argument("--history", type=Path, nargs="+", default=None, help="Prior chapters for cross-chapter phrase check")
@@ -1049,7 +1141,12 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         rules, meta = load_merged_rules(
-            args.config, args.packs_dir, _parse_csv(args.packs), args.book_config
+            args.config,
+            args.packs_dir,
+            _parse_csv(args.packs),
+            args.book_config,
+            styles_dir=args.styles_dir,
+            style_pack=args.style_pack,
         )
     except FileNotFoundError as exc:
         print(f"Error: {exc}", file=sys.stderr)

@@ -40,7 +40,7 @@ test('HTTP server serves desktop UI, REST APIs, and authenticated Gemini Web Bri
     const boot = await bootRes.json();
     assert.equal(boot.repoExists, true);
     assert.ok(boot.books.some((b) => b.slug === 'demo_book'));
-    assert.equal(boot.packs.length, 9);
+    assert.equal(boot.packs.length, 12);
     assert.ok(
       boot.agyStatus.models.some((m) => m.id === 'gemini-pro-orchestrator-neon'),
       'bootstrap agyStatus.models should include Orchestrator (Neon)'

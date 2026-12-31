@@ -647,6 +647,7 @@ export function createRelayOrchestrator({
         auditSmartCtx.memoryBlock ? `【结构化长篇记忆（核对时空/伤势/道具/伏笔不吃书）】\n${auditSmartCtx.memoryBlock}\n` : '',
         auditSmartCtx.bibleBlock ? `【故事圣经关键护栏】\n${auditSmartCtx.bibleBlock}\n` : '',
         auditSmartCtx.voicesBlock ? `【出场角色声纹】\n${auditSmartCtx.voicesBlock}\n` : '',
+        promptCtx.auditChecklistBlock ? `【外挂包审稿反穿帮红线与文风防写歪对照（仅限审校参考，勿泄露进正文）】\n${promptCtx.auditChecklistBlock}\n` : '',
         auditKb.promptBlock ? `${auditKb.promptBlock}\n` : '',
         auditAnchors ? `【监制文风锚点（精修时主动对齐）】\n${auditAnchors}\n` : '',
         recentExpr ? `【近期错题学习记录（优先按此口径去 AI 味）】\n${recentExpr}\n` : '',
@@ -701,6 +702,7 @@ export function createRelayOrchestrator({
         auditSmartCtx.memoryBlock ? `【结构化长篇记忆（核对时空/伤势/道具/伏笔不吃书）】\n${auditSmartCtx.memoryBlock}\n` : '',
         auditSmartCtx.bibleBlock ? `【故事圣经关键护栏】\n${auditSmartCtx.bibleBlock}\n` : '',
         auditSmartCtx.voicesBlock ? `【出场角色声纹】\n${auditSmartCtx.voicesBlock}\n` : '',
+        promptCtx.auditChecklistBlock ? `【外挂包审稿反穿帮红线与文风防写歪对照（仅限审校参考，勿泄露进正文）】\n${promptCtx.auditChecklistBlock}\n` : '',
         auditKb.promptBlock ? `${auditKb.promptBlock}\n` : '',
         auditAnchors ? `【监制文风锚点（精修时主动对齐）】\n${auditAnchors}\n` : '',
         recentExpr ? `【近期错题学习记录（优先按此口径去 AI 味）】\n${recentExpr}\n` : '',
@@ -816,7 +818,12 @@ export function createRelayOrchestrator({
     const tailText = latestFinal ? extractTailSentences(readBookFile(repoPath, book, latestFinal.relPath).content, 3) : '';
     const promptCtx = getPromptContext(repoPath, book, bookConfig);
     const exprLog = getRecentExpressionLogSnippet(repoPath, book, 10) || readDocSnippet(repoPath, book, 'expression_log.md', 1200);
-    const chosenSamples = pickBenchmarkSamples(promptCtx.samples, 1100);
+    const chosenSamples =
+      promptCtx.samples && promptCtx.samples.length > 0
+        ? pickBenchmarkSamples(promptCtx.samples, 1100)
+        : promptCtx.coldStartSample
+        ? [promptCtx.coldStartSample]
+        : [];
     const samplesBlock = formatSamplesBlock(chosenSamples);
     const anchorsBlock = promptCtx.anchorsText
       ? templateMode === 'A2'
@@ -928,8 +935,9 @@ export function createRelayOrchestrator({
         templateMode !== 'A2' && storyBible ? `【故事圣经摘要】\n${storyBible}` : '',
         voicesSection ? `【本场出场角色声纹】\n${voicesSection}` : '',
         anchorsBlock ? `【监制正向文风锚点】\n${anchorsBlock}` : '',
-        samplesBlock ? `【监制标杆微样段（务必在 <WRITER_PROMPT> 中保留 1 段供执笔 Gemini 直接模仿语感、句长与留白，只学语感不抄情节）】\n${samplesBlock}` : '',
-        templateMode !== 'A2' && genreBlocksText ? `【题材扩展规范】\n${genreBlocksText}` : '',
+        samplesBlock ? `【参考微样段（务必在 <WRITER_PROMPT> 中保留 1 段供执笔 Gemini 直接模仿语感、句长与留白，只学语感不抄情节）】\n${samplesBlock}` : '',
+        templateMode !== 'A2' && genreBlocksText ? `【第二层题材约束与第三层文风配方】\n${genreBlocksText}` : '',
+        templateMode === 'A2' && promptCtx.a2GuidanceBlock ? `【第二/三层同窗续写轻提醒】\n${promptCtx.a2GuidanceBlock}` : '',
         templateMode !== 'C' && exprLog ? `【近期错题偏好（转化为正向写法提醒，勿直接堆禁用黑名单）】\n${exprLog}` : '',
         '',
         `【严格输出格式】`,
@@ -1244,6 +1252,7 @@ export function createRelayOrchestrator({
           verifySmartCtx.memoryBlock ? `\n【结构化长篇记忆（核对时空/伤势/道具/伏笔）】\n${verifySmartCtx.memoryBlock}\n` : '',
           verifySmartCtx.bibleBlock ? `\n【故事圣经关键护栏】\n${verifySmartCtx.bibleBlock}\n` : '',
           verifySmartCtx.voicesBlock ? `\n【出场角色声纹】\n${verifySmartCtx.voicesBlock}\n` : '',
+          promptCtx.auditChecklistBlock ? `\n【外挂包审稿反穿帮红线与文风防写歪对照】\n${promptCtx.auditChecklistBlock}\n` : '',
           `- 若判 PASS，请顺便输出本章结构化记忆增量（供长篇防吃书自动归档）：<MEMORY_UPDATE>{"currentTime":"...","currentLocation":"...","activeCast":["角色A"],"characterStates":[{"name":"角色A","location":"...","status":"...","injuries":"...","inventory":"...","knows":"...","doesNotKnow":"..."}],"foreshadowing":[{"id":"F01","summary":"...","status":"open","doNotReveal":"..."}],"chapterSummary":{"title":"...","time":"...","location":"...","summary":"一句话梗概","cost":"本章代价","hook":"章尾钩子","characters":["角色A"]}}</MEMORY_UPDATE>（仅填本章实际发生变化的字段）。`,
           `- 若判 PASS，请顺便提供 3–4 个贴合本书调性的章节名建议（只写章名本身，不带序号，不写 AI 腔）${existingFinalSamples.length ? `，参考近期定稿命名：${existingFinalSamples.join('、')}` : ''}：<TITLE_SUGGESTIONS>["章名1","章名2","章名3"]</TITLE_SUGGESTIONS>。`,
         ]

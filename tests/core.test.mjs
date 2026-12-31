@@ -34,11 +34,11 @@ function makeTempRepo() {
   return tmp;
 }
 
-test('lists all 9 rule packs from bundled base without mutating it', () => {
+test('lists all 12 Tier-2 rule packs from bundled base without mutating it', () => {
   const books = listBooks(DEFAULT_REPO_PATH);
   const packs = listPacks(DEFAULT_REPO_PATH);
   assert.ok(Array.isArray(books));
-  assert.equal(packs.length, 9, 'should load all 9 rule packs');
+  assert.equal(packs.length, 12, 'should load all 12 Tier-2 rule packs');
 });
 
 test('normalizeNovelText, wrapAsTextCodeblock, and splitIntoChunks work cleanly', () => {

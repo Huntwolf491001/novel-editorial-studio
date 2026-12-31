@@ -244,6 +244,25 @@ export function PrescanDrawer({
                     明喻密度偏高：{pp.V2_structure.similes.count} 处（{pp.V2_structure.similes.per_1k.toFixed(2)}‰）
                   </div>
                 )}
+                {pp.V2_structure.platform?.alert && (
+                  <>
+                    {(pp.V2_structure.platform.long_paras || []).map((lp, i) => (
+                      <button key={`plp_${i}`} className="hit-btn" onClick={() => onJumpToLine(lp.line)}>
+                        <strong>L{lp.line} 长段墙({lp.cjk}字)</strong>：{lp.snippet}
+                      </button>
+                    ))}
+                    {pp.V2_structure.platform.opening_wall && (
+                      <div style={{ fontSize: 11, color: 'var(--warn)', padding: '2px 6px' }}>
+                        前 300 字开局灌水墙：首段偏长且无对话切入
+                      </div>
+                    )}
+                    {pp.V2_structure.platform.uniform_alert && (
+                      <div style={{ fontSize: 11, color: 'var(--warn)', padding: '2px 6px' }}>
+                        章长均质度预警：{pp.V2_structure.platform.uniform_detail}
+                      </div>
+                    )}
+                  </>
+                )}
               </div>
             )}
 

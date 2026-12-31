@@ -11,6 +11,7 @@ import {
   wrapAsTextCodeblock,
 } from './format.mjs';
 import { getPythonEnv, resolvePythonExe } from './paths.mjs';
+import { listPacks as listPacksFromDir, listStylePacks as listStylePacksFromDir } from './packs.mjs';
 import { buildPrompt, getPromptContext } from './prompts.mjs';
 import { DEFAULT_GUARDRAILS, loadState, sanitizeStateForPublic, updateState } from './state.mjs';
 import { getBookKnowledgeOverview, setBookMountedKbs } from './knowledge.mjs';
@@ -68,29 +69,11 @@ export function readBookConfig(repoPath, slug) {
 }
 
 export function listPacks(repoPath) {
-  const packsDir = path.join(repoPath, 'config', 'packs');
-  if (!fs.existsSync(packsDir)) return [];
-  const files = fs.readdirSync(packsDir).filter((f) => f.endsWith('.json')).sort();
-  return files.map((file) => {
-    const data = JSON.parse(fs.readFileSync(path.join(packsDir, file), 'utf-8').replace(/^\uFEFF/, ''));
-    const highlights = [];
-    if (data.precision_unit_regex) highlights.push('自定义度量衡正则');
-    for (const [k, vals] of Object.entries(data.add_terms || {})) {
-      if (Array.isArray(vals) && vals.length) highlights.push(`+${k}:${vals.length}`);
-    }
-    for (const [k, vals] of Object.entries(data.remove_terms || {})) {
-      if (Array.isArray(vals) && vals.length) highlights.push(`-${k}:${vals.length}`);
-    }
-    if (data.thresholds && Object.keys(data.thresholds).length) {
-      highlights.push(Object.entries(data.thresholds).map(([k, v]) => `${k}=${v}`).join(','));
-    }
-    return {
-      name: data.name || path.basename(file, '.json'),
-      label: data.label || path.basename(file, '.json'),
-      description: data.description || '',
-      highlights: highlights.join('；') || '—',
-    };
-  });
+  return listPacksFromDir(repoPath);
+}
+
+export function listStylePacks(repoPath) {
+  return listStylePacksFromDir(repoPath);
 }
 
 export function listBooks(repoPath) {
@@ -393,7 +376,7 @@ export function splitAndSaveBookFile({ repoPath, slug, sourceRelPath, parts = []
   return { ok: true, group, created, deletedSource, sourceBackupContent };
 }
 
-export async function initBook({ repoPath, slug, title, packs = [], knowledgeBases = [], writerModel = 'Gemini Neon high (Gemini App)', platform = '番茄小说', force = false }) {
+export async function initBook({ repoPath, slug, title, packs = [], stylePack = '', knowledgeBases = [], writerModel = 'Gemini Neon high (Gemini App)', platform = '番茄小说', force = false }) {
   assertValidSlug(slug);
   const python = resolvePythonExe();
   const scriptPath = path.join(repoPath, 'scripts', 'init_book.py');
@@ -407,6 +390,8 @@ export async function initBook({ repoPath, slug, title, packs = [], knowledgeBas
     title,
     '--packs',
     Array.isArray(packs) ? packs.join(',') : String(packs || ''),
+    '--style-pack',
+    String(stylePack || ''),
     '--writer-model',
     writerModel,
     '--platform',
@@ -465,6 +450,7 @@ export async function runPrescan({
 
   const baseConfig = path.join(repoPath, 'config', 'rules.base.json');
   const packsDir = path.join(repoPath, 'config', 'packs');
+  const stylesDir = path.join(repoPath, 'config', 'styles');
   const bookConfig = path.join(resolveBookDir(repoPath, slug), 'book_config.json');
 
   const inlinePy = `
@@ -479,6 +465,7 @@ rules, meta = prescan.load_merged_rules(
     Path(payload["packs_dir"]),
     [],
     Path(payload["book_config"]) if payload.get("book_config") else None,
+    styles_dir=Path(payload["styles_dir"]),
 )
 names = prescan._merge_list_unique(meta.get("required_names", []), payload.get("names", []), [])
 scene_names = payload.get("scene_names") or None
@@ -495,6 +482,7 @@ print(json.dumps({"report": report, "markdown": md, "thresholds": rules.get("thr
   const payload = {
     base_config: baseConfig,
     packs_dir: packsDir,
+    styles_dir: stylesDir,
     book_config: fs.existsSync(bookConfig) ? bookConfig : null,
     target: target.absPath,
     before: beforeAbs,
@@ -796,6 +784,7 @@ export function getBootstrap(includePrivate = false) {
   const repoExists = fs.existsSync(repoPath) && fs.existsSync(path.join(repoPath, 'scripts', 'prescan.py'));
   const books = repoExists ? listBooks(repoPath) : [];
   const packs = repoExists ? listPacks(repoPath) : [];
+  const stylePacks = repoExists ? listStylePacks(repoPath) : [];
   const activeBook = books.find((b) => b.slug === state.activeBook)?.slug || books[0]?.slug || '';
   const files = repoExists && activeBook ? listBookFiles(repoPath, activeBook) : { drafts: [], finals: [], docs: [], outlines: [], prompts: [] };
   const volumeConfig = repoExists && activeBook ? readVolumeConfigSafe(repoPath, activeBook) : { volumes: [] };
@@ -814,6 +803,7 @@ export function getBootstrap(includePrivate = false) {
     guardrailDefs: DEFAULT_GUARDRAILS,
     books,
     packs,
+    stylePacks,
     activeBook,
     files,
     bookConfig,

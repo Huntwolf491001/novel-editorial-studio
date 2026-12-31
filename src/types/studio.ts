@@ -4,6 +4,7 @@ export interface BookSummary {
   writer_model: string;
   platform: string;
   packs: string[];
+  style_pack?: string;
   knowledge_bases?: string[];
   draftCount: number;
   finalCount: number;
@@ -11,9 +12,41 @@ export interface BookSummary {
 
 export interface PackInfo {
   name: string;
+  category?: 'genre' | 'relationship' | 'platform';
   label: string;
   description: string;
   highlights: string;
+  cocreateQuestions?: string[];
+  auditChecklistCount?: number;
+}
+
+export interface StylePackInfo {
+  name: string;
+  category: 'style';
+  label: string;
+  description: string;
+  highlights: string;
+  styleRecipe?: {
+    rhythm?: string;
+    modifiers?: string;
+    emotion?: string;
+    dialogue?: string;
+    ending?: string;
+    a2_reminder?: string;
+  } | null;
+  microSample?: {
+    title: string;
+    text: string;
+  } | null;
+}
+
+export interface CocreateFinalizeResult {
+  ok: boolean;
+  slug: string;
+  title: string;
+  createdFiles: string[];
+  notebookPackPath: string;
+  blueprintSummary: string;
 }
 
 export interface BookFileEntry {
@@ -84,6 +117,7 @@ export interface BookConfig {
   writer_model: string;
   platform: string;
   packs: string[];
+  style_pack?: string;
   knowledge_bases?: string[];
   thresholds: Record<string, number>;
   precision_allowlist: string[];
@@ -358,6 +392,7 @@ export interface BootstrapData {
   guardrailDefs?: GuardrailDef[];
   books: BookSummary[];
   packs: PackInfo[];
+  stylePacks?: StylePackInfo[];
   activeBook: string;
   files: BookFiles;
   chapters: ChapterBanner[];
@@ -449,6 +484,13 @@ export interface PrescanResult {
         similes: { count: number; per_1k: number; alert: boolean; hits: PrescanHit[] };
         multi_smell: { count: number; alert: boolean; hits: PrescanHit[] };
         short_para_runs: { count: number; alert: boolean; runs: { start_line: number; end_line: number; count: number; sample: string }[] };
+        platform?: {
+          alert: boolean;
+          long_paras: { line: number; cjk: number; snippet: string }[];
+          opening_wall: boolean;
+          uniform_alert: boolean;
+          uniform_detail: string;
+        };
       };
     };
   };

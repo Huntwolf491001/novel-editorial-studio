@@ -127,7 +127,7 @@ test('MCP server passes initialize, tools/list, resources/read, and tool calls o
 
     const listCall = await client.call('tools/call', { name: 'studio_list_books', arguments: {} });
     assert.equal(listCall.isError, undefined);
-    assert.equal(listCall.structuredContent?.packs?.length, 9);
+    assert.equal(listCall.structuredContent?.packs?.length, 12);
 
     const scanCall = await client.call('tools/call', {
       name: 'studio_run_prescan',
