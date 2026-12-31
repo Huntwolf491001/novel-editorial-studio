@@ -59,6 +59,13 @@ import {
   setBookMountedKbs,
   updateKnowledgeBaseMeta,
 } from './knowledge.mjs';
+import {
+  hasMemoryContent,
+  mergeMemoryUpdate,
+  readBookMemory,
+  renderMemoryMarkdown,
+  saveBookMemory,
+} from './memory.mjs';
 import { PROJECT_ROOT } from './paths.mjs';
 import { createRelayOrchestrator } from './relay.mjs';
 import { readVolumeConfig, saveVolumeConfig } from './volumes.mjs';
@@ -691,7 +698,9 @@ export function createStudioHttpServer({
               Number(Boolean(pp.P1_contrast.alert)) +
               Number(Boolean(pp.P2_compression.alert)) +
               Number(Boolean(pp.P4_inflation.alert)) +
-              Number(Boolean(pp.M7_cliches.burst_alert));
+              Number(Boolean(pp.M7_cliches.burst_alert)) +
+              Number((pp.M7_cliches.word_families_alert_count || 0) > 0) +
+              Number(Boolean(pp.V2_structure?.alert));
             rows.push({
               relPath: f.relPath,
               name: f.name,
@@ -725,6 +734,34 @@ export function createStudioHttpServer({
           });
           if (cachedAgyStatus?.installed) refreshAgyUsageBg(state.agyPath, true);
           sendJson(res, 200, out);
+          return;
+        }
+
+        if (pathname === '/api/memory' && method === 'GET') {
+          const slug = reqUrl.searchParams.get('book') || state.activeBook;
+          const memory = readBookMemory(repoPath, slug);
+          sendJson(res, 200, {
+            memory,
+            hasContent: hasMemoryContent(memory),
+            markdown: renderMemoryMarkdown(memory, { maxRecentChapters: 30, includePaidOff: true }),
+          });
+          return;
+        }
+
+        if (pathname === '/api/memory' && method === 'POST') {
+          const body = await readJsonBody(req);
+          const slug = body.book || state.activeBook;
+          let memory;
+          if (body.patch && typeof body.patch === 'object') {
+            memory = mergeMemoryUpdate(repoPath, slug, body.chapterKey || '', body.patch).memory;
+          } else {
+            memory = saveBookMemory(repoPath, slug, body.memory || {});
+          }
+          sendJson(res, 200, {
+            ok: true,
+            memory,
+            markdown: renderMemoryMarkdown(memory, { maxRecentChapters: 30, includePaidOff: true }),
+          });
           return;
         }
 

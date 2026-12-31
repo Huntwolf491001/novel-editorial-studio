@@ -9,6 +9,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { countCjkChars } from './format.mjs';
+import { hasMemoryContent, readBookMemory, renderMemoryMarkdown } from './memory.mjs';
 
 const EXCLUDED_DOCS = new Set(['_gemini_notebook_pack.md', 'kb.json']);
 const ALLOWED_EXTS = new Set(['.md', '.txt']);
@@ -629,6 +630,14 @@ export function exportBookKnowledgeBundle({ repoPath, bookSlug, includeLivingDoc
       sections.push(`---\n\n## ${item.label}\n\n${body}`);
       docCount++;
       includedLivingDocs++;
+    }
+    const mem = readBookMemory(repoPath, bookSlug);
+    if (hasMemoryContent(mem)) {
+      const memMd = renderMemoryMarkdown(mem, { maxRecentChapters: 30, includePaidOff: false });
+      if (memMd) {
+        sections.push(`---\n\n## 滚动剧情脉络与硬状态记忆（memory/state.json）\n\n${memMd}`);
+        docCount++;
+      }
     }
   }
 

@@ -48,30 +48,53 @@ export function loadAuthorSystemPrompts(repoPath) {
 }
 
 /**
- * Extract positive anchors and benchmark sample excerpts from a book's style_anchors.md.
+ * Extract positive anchors, dynamic learning insights, and benchmark sample excerpts
+ * from a book's style_anchors.md (compatible with both v1.2 and v2.0 layouts).
  */
 export function parseStyleAnchors(repoPath, slug) {
   const filePath = path.join(repoPath, 'books', slug, 'style_anchors.md');
   const raw = readTextSafe(filePath);
-  if (!raw) return { anchorsText: '', samples: [] };
+  if (!raw) return { anchorsText: '', permanentAnchors: '', dynamicInsights: '', samples: [] };
 
   const samples = [];
   const sampleRegex = /###\s*([^\n]+)\r?\n+```(?:text|txt)?\r?\n([\s\S]*?)```/g;
   let m;
   while ((m = sampleRegex.exec(raw)) !== null) {
-    samples.push({
-      title: m[1].trim(),
-      text: m[2].trim(),
+    const title = m[1].trim();
+    const text = m[2].trim();
+    const cjkLen = (text.match(/[\u4e00-\u9fff]/g) || []).length;
+    if (!text || text.includes('在此粘贴') || cjkLen < 12) continue;
+    samples.push({ title, text });
+  }
+
+  const permMatch = raw.match(
+    /##\s*[^\n]*(?:正向常驻|Positive Anchors|常驻正向文风锚点)[^\n]*\r?\n([\s\S]*?)(?=\r?\n##\s|$)/i
+  );
+  const permanentAnchors = permMatch ? permMatch[1].trim() : '';
+
+  const dynMatch = raw.match(
+    /##\s*[^\n]*(?:动态微调槽|Dynamic Learning)[^\n]*\r?\n([\s\S]*?)(?=\r?\n##\s|$)/i
+  );
+  const rawDyn = dynMatch ? dynMatch[1].trim() : '';
+  const cleanedDynLines = rawDyn
+    .split(/\r?\n/)
+    .filter((line) => {
+      const t = line.trim();
+      if (!t || t.startsWith('>') || t.includes('待首章审校后滚动填写')) return false;
+      return true;
     });
-  }
+  const dynamicInsights = cleanedDynLines.join('\n').trim();
 
-  let anchorsText = '';
-  const anchorSec = raw.match(/##\s*(?:二、|[^\n]*正向常驻|[^\n]*Positive Anchors)[^\n]*\r?\n([\s\S]*?)(?=\r?\n##\s|$)/i);
-  if (anchorSec) {
-    anchorsText = anchorSec[1].trim();
-  }
+  // Put newly learned dynamic insights FIRST so clipText never trims them!
+  const anchorsText = [
+    dynamicInsights ? `### 本书动态微调（最新沉淀）\n${dynamicInsights}` : '',
+    permanentAnchors,
+  ]
+    .filter(Boolean)
+    .join('\n\n')
+    .trim();
 
-  return { anchorsText, samples };
+  return { anchorsText, permanentAnchors, dynamicInsights, samples };
 }
 
 /**
@@ -102,6 +125,7 @@ export function parseCharacters(repoPath, slug) {
       .replace(/^\d+[\.、]\s*/, '')
       .replace(/[（(][^）)]*[）)]/g, '')
       .replace(/`[^`]*`/g, '')
+      .replace(/[【】\[\]]/g, '')
       .trim();
     if (!cleanName || cleanName.includes('模板') || cleanName.includes('说明')) continue;
     chars.push({

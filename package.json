@@ -21,7 +21,7 @@
     "test:mcp": "node --test tests/mcp.test.mjs",
     "test:http": "node --test tests/http.test.mjs",
     "test:base": "python -m unittest discover -s base/tests -v",
-    "test": "node --test tests/agy.test.mjs tests/state.test.mjs tests/learning.test.mjs tests/knowledge.test.mjs tests/volumes.test.mjs tests/import.test.mjs tests/core.test.mjs tests/chapters.test.mjs tests/conversations.test.mjs tests/relay.test.mjs tests/mcp.test.mjs tests/http.test.mjs tests/privacy.test.mjs"
+    "test": "node --test tests/agy.test.mjs tests/state.test.mjs tests/memory.test.mjs tests/learning.test.mjs tests/knowledge.test.mjs tests/volumes.test.mjs tests/import.test.mjs tests/core.test.mjs tests/chapters.test.mjs tests/conversations.test.mjs tests/relay.test.mjs tests/mcp.test.mjs tests/http.test.mjs tests/privacy.test.mjs"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.3",

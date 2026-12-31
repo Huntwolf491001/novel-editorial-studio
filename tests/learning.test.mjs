@@ -65,6 +65,45 @@ test('appendStyleLearning inserts sample & insights into style_anchors.md and de
     });
     assert.equal(second.insightsAdded.length, 0);
     assert.equal(second.sampleAdded, '');
+
+    // v1.2 legacy layout: ## 二、五维文学特征拆解 + ## 三、通用常驻正向文风锚点 + ## 五、本书动态微调槽
+    const v12Dir = path.join(tmpRepo, 'books', 'legacy_v12');
+    fs.mkdirSync(v12Dir, { recursive: true });
+    fs.writeFileSync(
+      path.join(v12Dir, 'style_anchors.md'),
+      [
+        '# 旧书文风锚点',
+        '',
+        '## 一、本书专属标杆样文',
+        '### 样文 1',
+        '> （在此粘贴 300–500 字你最认可的目标文风片段）',
+        '',
+        '## 二、五维文学特征拆解',
+        '- 叙述距离：待填',
+        '',
+        '## 三、通用常驻正向文风锚点（7 条）',
+        '1. **物象先行**：用具体器物撑画面。',
+        '',
+        '## 五、本书动态微调槽',
+        '- （待首章审校后滚动填写）',
+        '',
+      ].join('\n'),
+      'utf-8'
+    );
+
+    const v12Res = appendStyleLearning({
+      repoPath: tmpRepo,
+      slug: 'legacy_v12',
+      chapterKey: 'Ch01',
+      insights: ['对白里多留自然反问，减少解释性旁白'],
+    });
+    assert.equal(v12Res.insightsAdded.length, 1);
+
+    const v12Parsed = parseStyleAnchors(tmpRepo, 'legacy_v12');
+    assert.ok(!v12Parsed.anchorsText.includes('叙述距离：待填'), 'must NOT pull Section 2 5D table');
+    assert.ok(v12Parsed.anchorsText.includes('对白里多留自然反问'), 'must pull learned dynamic insight');
+    assert.ok(v12Parsed.anchorsText.includes('物象先行'), 'must pull Section 3 positive anchors');
+    assert.ok(v12Parsed.anchorsText.indexOf('对白里多留自然反问') < v12Parsed.anchorsText.indexOf('物象先行'), 'dynamic insights must come first');
   } finally {
     fs.rmSync(tmpRepo, { recursive: true, force: true });
   }

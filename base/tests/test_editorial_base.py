@@ -418,13 +418,90 @@ class TestEditorialBase(unittest.TestCase):
         self.assertIn("books/*/finals/*", gitignore)
         self.assertIn("!books/*/finals/.gitkeep", gitignore)
         sop = (ROOT / "docs" / "SOP.md").read_text(encoding="utf-8")
-        self.assertIn("SOP v1.2", sop)
+        self.assertIn("SOP v2.0", sop)
         self.assertIn("18.", sop)
-        self.assertIn("18.", (ROOT / "templates" / "style_anchors.md").read_text(encoding="utf-8"))
+        self.assertIn("动态微调槽", (ROOT / "templates" / "style_anchors.md").read_text(encoding="utf-8"))
         pt = (ROOT / "templates" / "prompt_templates.md").read_text(encoding="utf-8")
         self.assertIn("模板 A2", pt)
         self.assertIn("模板 F", pt)
         self.assertIn("长期自检卡", (ROOT / "templates" / "author_system_prompts.md").read_text(encoding="utf-8"))
+
+    def test_v20_prescan_families_structure_and_scaffolding(self) -> None:
+        rules, meta = self._rules()
+        self.assertEqual(rules.get("version"), "2.0")
+
+        # 6 new word families alert on spam
+        spam_fam = (
+            "他微微抬头，缓缓转身，轻轻放杯，淡淡开口，慢慢走近，略微停顿。"
+            "嘴角上扬，眼底泛光，瞳孔放大，喉结上下，指节紧握，眉头皱起。"
+        )
+        pp_fam = prescan.analyze_pain_points(spam_fam, rules)
+        self.assertTrue(pp_fam["M7_cliches"]["word_families"]["soft_adverbs"]["alert"])
+        self.assertTrue(pp_fam["M7_cliches"]["word_families"]["body_part_ticks"]["alert"])
+        self.assertGreaterEqual(pp_fam["M7_cliches"]["word_families_alert_count"], 2)
+
+        # Pseudo-literary & X一Y compression formula
+        p2_v2 = prescan.analyze_pain_points("他颔首沉声答应，脚步一滞，心头一紧。", rules)["P2_compression"]
+        self.assertTrue(p2_v2["alert"])
+        self.assertGreaterEqual(p2_v2["pseudo_literary_total"], 2)
+        self.assertGreaterEqual(p2_v2["compression_formula_count"], 2)
+
+        # V2 structure: tail preach only in last 4 non-empty paragraphs, multi-smell, short para runs
+        struct_text = (
+            "他推开木门。\n\n"
+            "屋里很安静。\n\n"
+            "灯火摇曳着。\n\n"
+            "没人再说话。\n\n"
+            "空气里混着铁锈混着霉味和汗味。\n\n"
+            "他喝了一口温水，慢慢收拾桌上的账本，把笔插回笔筒。\n\n"
+            "两人谁也没再提方才的事，彼此多了几分默契。"
+        )
+        v2s = prescan.analyze_pain_points(struct_text, rules)["V2_structure"]
+        self.assertTrue(v2s["alert"])
+        self.assertTrue(v2s["short_para_runs"]["alert"])
+        self.assertTrue(v2s["multi_smell"]["alert"])
+        self.assertTrue(v2s["tail_preach"]["alert"])
+
+        # Tail preach earlier in the chapter should NOT trigger tail_preach
+        early_preach = (
+            "两人谁也没再提方才的事。\n\n"
+            "第一段正常剧情推进。\n\n"
+            "第二段正常剧情推进。\n\n"
+            "第三段正常剧情推进。\n\n"
+            "第四段正常剧情推进。\n\n"
+            "第五段正常剧情推进，他关门离开了屋子。"
+        )
+        self.assertFalse(prescan.analyze_pain_points(early_preach, rules)["V2_structure"]["tail_preach"]["alert"])
+
+        # Cross-chapter slow-burn across >= 4 chapters with 1 hit in current
+        hist = [
+            ("ch01.md", "他习惯性转着手腕上的旧铜环，没说话。"),
+            ("ch02.md", "走到门口他又转着手腕上的旧铜环。"),
+            ("ch03.md", "雨停后他照旧转着手腕上的旧铜环。"),
+        ]
+        cc = prescan.analyze_cross_chapter("临走前他转着手腕上的旧铜环。", hist, rules)
+        self.assertTrue(any(item.get("slow_burn") and "旧铜环" in item["phrase"] for item in cc))
+
+        # init_book v2.0 scaffolding + --scene-names guardrail
+        with tempfile.TemporaryDirectory() as tmpdir:
+            fake_root = Path(tmpdir)
+            shutil.copytree(ROOT / "config", fake_root / "config")
+            shutil.copytree(ROOT / "templates", fake_root / "templates")
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                rc = init_book.main(["--book", "v2_demo", "--title", "新书二号", "--packs", "urban_realistic", "--root", str(fake_root)])
+            self.assertEqual(rc, 0)
+            bd = fake_root / "books" / "v2_demo"
+            self.assertTrue((bd / "outlines" / ".gitkeep").is_file())
+            self.assertTrue((bd / "prompts" / ".gitkeep").is_file())
+            self.assertTrue((bd / "kb" / ".gitkeep").is_file())
+            self.assertTrue((bd / "volumes.json").is_file())
+            self.assertTrue((bd / "memory" / "state.json").is_file())
+
+            ch = bd / "drafts" / "ch01.md"
+            ch.write_text("阿林推门进了屋子，桌上放着半杯凉茶。", encoding="utf-8")
+            rep = prescan.build_report(ch, rules, names=["阿林", "未出场角色甲"], scene_names=["阿林"])
+            self.assertEqual(rep["guardrails"]["names_missing"], [])
 
     def test_zero_private_or_secret_leaks(self) -> None:
         forbidden = (

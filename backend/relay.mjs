@@ -28,6 +28,7 @@ import { diffParagraphs } from './diff.mjs';
 import { countCjkChars, extractTailSentences } from './format.mjs';
 import { runGeminiWriter } from './gemini.mjs';
 import { retrieveKnowledgeContext } from './knowledge.mjs';
+import { buildSmartContextForChapter, mergeMemoryUpdate } from './memory.mjs';
 import {
   DEFAULT_GUARDRAILS,
   loadBookDialogs,
@@ -428,24 +429,35 @@ export function createRelayOrchestrator({
       chapterKey,
     });
 
-    const scan = await runPrescan({
-      repoPath,
-      slug: book,
-      relPath: rawRelPath,
-      historyRelPaths: 'auto',
-    });
-
     const bookConfig = readBookConfig(repoPath, book);
     const promptCtx = getPromptContext(repoPath, book, bookConfig);
     const recentExpr = getRecentExpressionLogSnippet(repoPath, book, 10);
     const auditAnchors = promptCtx.anchorsText ? clipText(promptCtx.anchorsText, 1400) : '';
     const auditOutline = readChapterOutline(repoPath, book, chapterKey, 1400);
+    const auditSmartCtx = buildSmartContextForChapter({
+      repoPath,
+      slug: book,
+      chapterKey,
+      queryText: `${auditOutline}\n${normalizedRaw.slice(0, 3500)}`,
+      chapterOutline: auditOutline,
+      maxBibleChars: 2400,
+      maxVoiceChars: 1800,
+      maxMemoryChars: 1800,
+    });
     const auditKb = retrieveKnowledgeContext({
       repoPath,
       bookSlug: book,
       queryText: `${chapterKey}\n${normalizedRaw.slice(0, 2000)}`,
       maxChars: 2200,
       maxChunks: 5,
+    });
+
+    const scan = await runPrescan({
+      repoPath,
+      slug: book,
+      relPath: rawRelPath,
+      historyRelPaths: 'auto',
+      sceneNames: auditSmartCtx.detectedCharacterNames,
     });
 
     // Mode 2: Revision order outsourced back to Gemini (saves 70-80% editorial quota)
@@ -632,6 +644,9 @@ export function createRelayOrchestrator({
         `- **严禁在最终回复中复述整章正文**！只需简短输出 L0–L4 分级结论，以及可选的 \`<EDIT_NOTES>[{"orig":"原句片段","revised":"改后片段","category":"P2","reason":"简短原因"}]</EDIT_NOTES>\`。`,
         '',
         auditOutline ? `【本章细纲（核对情节是否偏离）】\n${auditOutline}\n` : '',
+        auditSmartCtx.memoryBlock ? `【结构化长篇记忆（核对时空/伤势/道具/伏笔不吃书）】\n${auditSmartCtx.memoryBlock}\n` : '',
+        auditSmartCtx.bibleBlock ? `【故事圣经关键护栏】\n${auditSmartCtx.bibleBlock}\n` : '',
+        auditSmartCtx.voicesBlock ? `【出场角色声纹】\n${auditSmartCtx.voicesBlock}\n` : '',
         auditKb.promptBlock ? `${auditKb.promptBlock}\n` : '',
         auditAnchors ? `【监制文风锚点（精修时主动对齐）】\n${auditAnchors}\n` : '',
         recentExpr ? `【近期错题学习记录（优先按此口径去 AI 味）】\n${recentExpr}\n` : '',
@@ -683,6 +698,9 @@ export function createRelayOrchestrator({
         `你是资深中文文学编辑。请对照本项目 AGENTS.md、docs/SOP.md v1.2 及监制个人文风偏好，对刚由 Gemini 产出的 ${chapterKey} 初稿做预检与 L0–L4 审校精修。`,
         '',
         auditOutline ? `【本章细纲（核对情节是否偏离）】\n${auditOutline}\n` : '',
+        auditSmartCtx.memoryBlock ? `【结构化长篇记忆（核对时空/伤势/道具/伏笔不吃书）】\n${auditSmartCtx.memoryBlock}\n` : '',
+        auditSmartCtx.bibleBlock ? `【故事圣经关键护栏】\n${auditSmartCtx.bibleBlock}\n` : '',
+        auditSmartCtx.voicesBlock ? `【出场角色声纹】\n${auditSmartCtx.voicesBlock}\n` : '',
         auditKb.promptBlock ? `${auditKb.promptBlock}\n` : '',
         auditAnchors ? `【监制文风锚点（精修时主动对齐）】\n${auditAnchors}\n` : '',
         recentExpr ? `【近期错题学习记录（优先按此口径去 AI 味）】\n${recentExpr}\n` : '',
@@ -797,7 +815,6 @@ export function createRelayOrchestrator({
     const latestFinal = files.finals[files.finals.length - 1];
     const tailText = latestFinal ? extractTailSentences(readBookFile(repoPath, book, latestFinal.relPath).content, 3) : '';
     const promptCtx = getPromptContext(repoPath, book, bookConfig);
-    const storyBible = readDocSnippet(repoPath, book, 'story_bible.md', 2200);
     const exprLog = getRecentExpressionLogSnippet(repoPath, book, 10) || readDocSnippet(repoPath, book, 'expression_log.md', 1200);
     const chosenSamples = pickBenchmarkSamples(promptCtx.samples, 1100);
     const samplesBlock = formatSamplesBlock(chosenSamples);
@@ -808,6 +825,23 @@ export function createRelayOrchestrator({
       : '';
     const liveEditorBlock = buildLiveEditorContextBlock(editorContext);
     const chapterOutline = readChapterOutline(repoPath, book, chapterKey, 2400);
+    const smartCtx = buildSmartContextForChapter({
+      repoPath,
+      slug: book,
+      chapterKey,
+      queryText: `${userRequest}\n${hardState}\n${infoBoundary}`,
+      chapterOutline,
+      tailText,
+      pov,
+      selectedCharacterIds,
+      maxBibleChars: templateMode === 'A2' ? 0 : 3400,
+      maxVoiceChars: templateMode === 'A2' ? 1400 : 2400,
+      maxMemoryChars: templateMode === 'A2' ? 1400 : 2400,
+      maxRecentChapters: templateMode === 'A2' ? 5 : 10,
+    });
+    const storyBible = smartCtx.bibleBlock;
+    const memoryBlock = smartCtx.memoryBlock;
+    const voicesSection = smartCtx.voicesBlock;
     const kbCtx = retrieveKnowledgeContext({
       repoPath,
       bookSlug: book,
@@ -815,16 +849,6 @@ export function createRelayOrchestrator({
       maxChars: templateMode === 'A2' ? 1600 : 3000,
       maxChunks: templateMode === 'A2' ? 4 : 6,
     });
-
-    let voicesSection = '';
-    if (Array.isArray(selectedCharacterIds) && selectedCharacterIds.length > 0 && promptCtx.characters.length > 0) {
-      voicesSection = promptCtx.characters
-        .filter((c) => selectedCharacterIds.includes(c.id))
-        .map((c) => `- **${c.title}**\n${c.body}`)
-        .join('\n\n');
-    } else {
-      voicesSection = readDocSnippet(repoPath, book, 'character_voices.md', 1800);
-    }
 
     const forceClean = Boolean(cleanChat || templateMode === 'C' || templateMode === 'A');
     const effectiveQuota = quotaMode || state.quotaMode || 'mode1';
@@ -900,6 +924,7 @@ export function createRelayOrchestrator({
         tailText ? `【上一章定稿结尾接气（勿重复）】\n「${tailText}」` : '',
         liveEditorBlock || '',
         kbCtx.promptBlock || '',
+        memoryBlock ? `【结构化长篇记忆（时空/角色状态/未回收伏笔/近章梗概）】\n${memoryBlock}` : '',
         templateMode !== 'A2' && storyBible ? `【故事圣经摘要】\n${storyBible}` : '',
         voicesSection ? `【本场出场角色声纹】\n${voicesSection}` : '',
         anchorsBlock ? `【监制正向文风锚点】\n${anchorsBlock}` : '',
@@ -1141,12 +1166,23 @@ export function createRelayOrchestrator({
     }
     const userEdits = baselineText ? buildParagraphDiffSummary(baselineText, normalizedUser, 15) : { count: 0, summary: null, markdown: '' };
 
+    const verifySmartCtx = buildSmartContextForChapter({
+      repoPath,
+      slug: book,
+      chapterKey,
+      queryText: normalizedUser.slice(0, 3500),
+      maxBibleChars: 2200,
+      maxVoiceChars: 1600,
+      maxMemoryChars: 2000,
+    });
+
     const scan = await runPrescan({
       repoPath,
       slug: book,
       relPath: savedRelPath,
       beforeRelPath: beforeRel,
       historyRelPaths: 'auto',
+      sceneNames: verifySmartCtx.detectedCharacterNames,
     });
 
     const abortController = new AbortController();
@@ -1205,6 +1241,10 @@ export function createRelayOrchestrator({
           `- 错题学习（最多 8 条，优先从监制修改对照提取）：<LEARNED_FIXES>[{"category":"P2","orig":"...","revised":"...","why":"..."}]</LEARNED_FIXES>。`,
           `- 正向文风规则提炼（最多 3 条）：<STYLE_INSIGHTS>["..."]</STYLE_INSIGHTS>。`,
           `- 可选标杆微样段（仅当监制改出 200–450 字亮眼段落）：<STYLE_SAMPLE>{"title":"简短亮点名","text":"段间空一行的原文"}</STYLE_SAMPLE>。`,
+          verifySmartCtx.memoryBlock ? `\n【结构化长篇记忆（核对时空/伤势/道具/伏笔）】\n${verifySmartCtx.memoryBlock}\n` : '',
+          verifySmartCtx.bibleBlock ? `\n【故事圣经关键护栏】\n${verifySmartCtx.bibleBlock}\n` : '',
+          verifySmartCtx.voicesBlock ? `\n【出场角色声纹】\n${verifySmartCtx.voicesBlock}\n` : '',
+          `- 若判 PASS，请顺便输出本章结构化记忆增量（供长篇防吃书自动归档）：<MEMORY_UPDATE>{"currentTime":"...","currentLocation":"...","activeCast":["角色A"],"characterStates":[{"name":"角色A","location":"...","status":"...","injuries":"...","inventory":"...","knows":"...","doesNotKnow":"..."}],"foreshadowing":[{"id":"F01","summary":"...","status":"open","doNotReveal":"..."}],"chapterSummary":{"title":"...","time":"...","location":"...","summary":"一句话梗概","cost":"本章代价","hook":"章尾钩子","characters":["角色A"]}}</MEMORY_UPDATE>（仅填本章实际发生变化的字段）。`,
           `- 若判 PASS，请顺便提供 3–4 个贴合本书调性的章节名建议（只写章名本身，不带序号，不写 AI 腔）${existingFinalSamples.length ? `，参考近期定稿命名：${existingFinalSamples.join('、')}` : ''}：<TITLE_SUGGESTIONS>["章名1","章名2","章名3"]</TITLE_SUGGESTIONS>。`,
         ]
           .filter(Boolean)
@@ -1341,6 +1381,11 @@ export function createRelayOrchestrator({
         .slice(0, 4);
 
       if (isPass) {
+        const rawMemoryUpdate = parseJsonObjectTag(agRes.text, 'MEMORY_UPDATE');
+        const memRes = rawMemoryUpdate
+          ? mergeMemoryUpdate(repoPath, book, chapterKey, rawMemoryUpdate)
+          : { updated: false };
+        learningSummary.memoryUpdated = memRes.updated;
         if (deferFinalize) {
           appendChat(
             book,
@@ -1675,12 +1720,22 @@ export function createRelayOrchestrator({
   async function generateStoryBiblePatch({ book, chapterKey, content }) {
     const state = loadState();
     const repoPath = state.repoPath;
-    const bible = readDocSnippet(repoPath, book, 'story_bible.md', 6000);
+    const patchSmartCtx = buildSmartContextForChapter({
+      repoPath,
+      slug: book,
+      chapterKey,
+      queryText: String(content || '').slice(0, 3000),
+      maxBibleChars: 4000,
+      maxVoiceChars: 1200,
+      maxMemoryChars: 2400,
+    });
+    const bible = patchSmartCtx.bibleBlock;
     const chapterText = String(content || '').trim();
     const prompt = [
-      `你是长篇小说连续性档案编辑。请根据刚刚定稿的章节（${chapterKey}），对比现有 story_bible.md，提炼出**需要追加的最小增量更新**（时间线推进、道具/伤势/银钱变动、角色位置与关系变化、新埋/回收伏笔）。`,
+      `你是长篇小说连续性档案编辑。请根据刚刚定稿的章节（${chapterKey}），对比现有 story_bible.md 与结构化记忆，提炼出**需要追加的最小增量更新**（时间线推进、道具/伤势/银钱变动、角色位置与关系变化、新埋/回收伏笔）。`,
       `不要重写整个大纲，只输出简洁、可直接追加到 story_bible.md 末尾的 Markdown 增量条目。`,
       '',
+      patchSmartCtx.memoryBlock ? `【当前结构化记忆】\n${patchSmartCtx.memoryBlock}\n` : '',
       `【现有 story_bible.md 摘要】`,
       bible || '（空）',
       '',

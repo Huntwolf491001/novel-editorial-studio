@@ -30,9 +30,9 @@ test('volumes config, outline injection, and prompt auto-archiving work cleanly 
       platform: '番茄小说',
     });
 
-    // Reading missing volumes.json returns empty without creating file
+    // v2.0 initBook scaffolds an empty volumes.json by default
     assert.deepEqual(readVolumeConfig(tmpRepo, 'vol_book'), { volumes: [] });
-    assert.equal(fs.existsSync(path.join(tmpRepo, 'books', 'vol_book', 'volumes.json')), false);
+    assert.equal(fs.existsSync(path.join(tmpRepo, 'books', 'vol_book', 'volumes.json')), true);
 
     // Save sanitizes inverted ranges & deduplicates explicit chapter keys
     const saved = saveVolumeConfig(tmpRepo, 'vol_book', {

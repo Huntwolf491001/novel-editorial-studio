@@ -253,6 +253,7 @@ test('relay Flow A (prompt -> Gemini -> prescan -> audit) and Flow B (NEEDS_FIX 
       targetFinalFilename: '001 - 旧信.md',
     });
     assert.ok(capturedVerifyPrompt.includes('监制亲手修改逐段对照'));
+    assert.ok(capturedVerifyPrompt.includes('故事圣经关键护栏'), 'verify prompt must inject story bible guardrails');
     assert.equal(learnRes.learningSummary.userEditCount, 1);
     assert.equal(learnRes.learningSummary.fixesLogged, 1);
     assert.equal(learnRes.learningSummary.insightsAdded.length, 1);
@@ -365,7 +366,11 @@ test('relay Flow A (prompt -> Gemini -> prescan -> audit) and Flow B (NEEDS_FIX 
     const deferRelay = createRelayOrchestrator({
       broadcast: (event, payload) => deferEvents.push({ event, payload }),
       agyRunner: async () => ({
-        text: '<VERDICT>PASS</VERDICT>\n<TITLE_SUGGESTIONS>["火漆未拆","旧信微光","夜半敲门声"]</TITLE_SUGGESTIONS>',
+        text: [
+          '<VERDICT>PASS</VERDICT>',
+          '<TITLE_SUGGESTIONS>["火漆未拆","旧信微光","夜半敲门声"]</TITLE_SUGGESTIONS>',
+          '<MEMORY_UPDATE>{"currentTime":"夜半","currentLocation":"旧屋","chapterSummary":{"title":"火漆未拆","summary":"门外响起两声敲门","hook":"不知来者是谁"}}</MEMORY_UPDATE>',
+        ].join('\n'),
         sessionId: 'ag_defer',
       }),
     });
@@ -377,6 +382,8 @@ test('relay Flow A (prompt -> Gemini -> prescan -> audit) and Flow B (NEEDS_FIX 
     });
     assert.equal(deferRes.verdict, 'PASS');
     assert.equal(deferRes.deferred, true);
+    assert.equal(deferRes.learningSummary.memoryUpdated, true);
+    assert.ok(fs.existsSync(path.join(tmpRepo, 'books', 'relay_book', 'memory', 'state.json')), 'MEMORY_UPDATE must persist to memory/state.json');
     assert.equal(deferRes.suggestedTitles.length, 3);
     assert.equal(deferRes.nextSeq, '002');
     assert.ok(deferEvents.some((e) => e.event === 'review-ready-to-finalize' && e.payload.nextSeq === '002'));

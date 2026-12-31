@@ -98,7 +98,7 @@ export function PrescanDrawer({
               )}
               {cmp && (
                 <div style={{ color: 'var(--info)', marginTop: 3 }}>
-                  对照变化：字数 {cmp.char_delta ?? 0} · 否定词 {cmp.negation_delta ?? 0} · 缓冲词 {cmp.buffer_delta ?? 0}
+                  对照变化：字数 {cmp.cjk_delta ?? cmp.char_delta ?? 0} · 否定词 {cmp.P6_neg_delta ?? cmp.negation_delta ?? 0} · 缓冲词 {cmp.P2_buffer_per_1k_delta ?? cmp.buffer_delta ?? 0}
                 </div>
               )}
             </div>
@@ -134,6 +134,18 @@ export function PrescanDrawer({
                   </button>
                 ))
               )}
+              {Object.entries(pp.P2_compression.pseudo_literary_hits || {}).map(([t, hs]) =>
+                hs.map((h, idx) => (
+                  <button key={`p2p_${t}_${idx}`} className="hit-btn" onClick={() => onJumpToLine(h.line)}>
+                    <strong>L{h.line} 伪书面「{t}」</strong>：{h.snippet}
+                  </button>
+                ))
+              )}
+              {(pp.P2_compression.compression_formula_hits || []).map((h, i) => (
+                <button key={`p2c_${i}`} className="hit-btn" onClick={() => onJumpToLine(h.line)}>
+                  <strong>L{h.line} X一Y「{h.match}」</strong>：{h.snippet}
+                </button>
+              ))}
             </div>
 
             {/* P3 */}
@@ -153,9 +165,16 @@ export function PrescanDrawer({
               <div className={`hit-group-title ${pp.P4_inflation.alert || pp.P4_inflation.rear_inflating ? 'warn' : ''}`}>
                 P4 修饰堆叠/后段膨胀（{pp.P4_inflation.total} 处 / {pp.P4_inflation.per_1k.toFixed(2)}‰{pp.P4_inflation.rear_inflating ? ' · 后段飙升!' : ''}）
               </div>
-              {(pp.P4_inflation.hits || []).map((h, i) => (
-                <button key={`p4_${i}`} className="hit-btn" onClick={() => onJumpToLine(h.line)}>
-                  <strong>L{h.line}</strong>：{h.snippet}
+              {Object.entries(pp.P4_inflation.hits || {}).map(([t, hs]) =>
+                hs.map((h, idx) => (
+                  <button key={`p4_${t}_${idx}`} className="hit-btn" onClick={() => onJumpToLine(h.line)}>
+                    <strong>L{h.line}「{t}」</strong>：{h.snippet}
+                  </button>
+                ))
+              )}
+              {(pp.P4_inflation.adj_stacks || []).map((s, i) => (
+                <button key={`p4s_${i}`} className="hit-btn" onClick={() => onJumpToLine(s.line)}>
+                  <strong>L{s.line} {s.reason}</strong>：{s.snippet}
                 </button>
               ))}
             </div>
@@ -188,10 +207,59 @@ export function PrescanDrawer({
 
             {/* M7 */}
             <div className="hit-group">
-              <div className={`hit-group-title ${pp.M7_cliches.burst_alert ? 'warn' : ''}`}>
+              <div className={`hit-group-title ${pp.M7_cliches.burst_alert || (pp.M7_cliches.word_families_alert_count || 0) > 0 ? 'warn' : ''}`}>
                 M7 通用 AI 套词 {pp.M7_cliches.ai_total} 处 · 突发副词 {pp.M7_cliches.burst_per_1k.toFixed(2)}‰
+                {(pp.M7_cliches.word_families_alert_count || 0) > 0 ? ` · ${pp.M7_cliches.word_families_alert_count} 词族超标` : ''}
               </div>
+              {Object.entries(pp.M7_cliches.word_families || {})
+                .filter(([, f]) => f.alert)
+                .map(([fk, f]) => (
+                  <div key={fk} style={{ fontSize: 11, color: 'var(--warn)', padding: '2px 6px' }}>
+                    {f.label}：{f.total} 处（{f.per_1k.toFixed(2)}‰ / 软上限 {f.max_per_1k}）
+                  </div>
+                ))}
             </div>
+
+            {/* V2 Structure */}
+            {pp.V2_structure && pp.V2_structure.alert && (
+              <div className="hit-group">
+                <div className="hit-group-title warn">V2 结构与章尾专项</div>
+                {pp.V2_structure.tail_preach.hits.map((h, i) => (
+                  <button key={`v2t_${i}`} className="hit-btn" onClick={() => onJumpToLine(h.line)}>
+                    <strong>L{h.line} 章尾小结</strong>：{h.snippet}
+                  </button>
+                ))}
+                {pp.V2_structure.multi_smell.hits.map((h, i) => (
+                  <button key={`v2m_${i}`} className="hit-btn" onClick={() => onJumpToLine(h.line)}>
+                    <strong>L{h.line} 三联气味</strong>：{h.snippet}
+                  </button>
+                ))}
+                {pp.V2_structure.short_para_runs.runs.map((r, i) => (
+                  <button key={`v2s_${i}`} className="hit-btn" onClick={() => onJumpToLine(r.start_line)}>
+                    <strong>L{r.start_line}-L{r.end_line} 独行短段({r.count}段)</strong>：{r.sample}
+                  </button>
+                ))}
+                {pp.V2_structure.similes.alert && (
+                  <div style={{ fontSize: 11, color: 'var(--warn)', padding: '2px 6px' }}>
+                    明喻密度偏高：{pp.V2_structure.similes.count} 处（{pp.V2_structure.similes.per_1k.toFixed(2)}‰）
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Cross chapter */}
+            {(prescan.report.cross_chapter || []).length > 0 && (
+              <div className="hit-group">
+                <div className="hit-group-title">跨章复读（近10章）</div>
+                {(prescan.report.cross_chapter || []).slice(0, 8).map((c, i) => (
+                  <div key={`cc_${i}`} style={{ fontSize: 11, color: 'var(--text-secondary)', padding: '2px 6px' }}>
+                    <code>{c.phrase}</code>
+                    {c.slow_burn ? ` [跨${c.chapters}章慢毒]` : ` ×${c.current_count}`}
+                    {' · '}{c.sources.slice(0, 2).join('、')}
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
         )}
 

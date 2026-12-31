@@ -438,6 +438,7 @@ export async function runPrescan({
   beforeRelPath = null,
   historyRelPaths = 'auto',
   names = [],
+  sceneNames = [],
   terms = [],
 }) {
   const target = resolveBookFile(repoPath, slug, relPath);
@@ -455,7 +456,7 @@ export async function runPrescan({
   if (historyRelPaths === 'auto') {
     const { finals } = listBookFiles(repoPath, slug);
     const filtered = finals.filter((f) => f.relPath !== target.relPath);
-    historyAbsList = filtered.slice(-2).map((f) => resolveBookFile(repoPath, slug, f.relPath).absPath);
+    historyAbsList = filtered.slice(-10).map((f) => resolveBookFile(repoPath, slug, f.relPath).absPath);
   } else if (Array.isArray(historyRelPaths)) {
     historyAbsList = historyRelPaths
       .map((rp) => resolveBookFile(repoPath, slug, rp).absPath)
@@ -480,11 +481,12 @@ rules, meta = prescan.load_merged_rules(
     Path(payload["book_config"]) if payload.get("book_config") else None,
 )
 names = prescan._merge_list_unique(meta.get("required_names", []), payload.get("names", []), [])
+scene_names = payload.get("scene_names") or None
 terms = prescan._merge_list_unique(meta.get("required_terms", []), payload.get("terms", []), [])
 hist = [Path(p) for p in payload.get("history", [])]
-report = prescan.build_report(Path(payload["target"]), rules, hist, names, terms, meta=meta)
+report = prescan.build_report(Path(payload["target"]), rules, hist, names, terms, meta=meta, scene_names=scene_names)
 if payload.get("before"):
-    before_report = prescan.build_report(Path(payload["before"]), rules, meta=meta)
+    before_report = prescan.build_report(Path(payload["before"]), rules, meta=meta, scene_names=scene_names)
     report["comparison"] = prescan.compare_with_before(before_report, report, rules)
 md = prescan.render_markdown(report, rules)
 print(json.dumps({"report": report, "markdown": md, "thresholds": rules.get("thresholds", {})}, ensure_ascii=False))
@@ -498,6 +500,7 @@ print(json.dumps({"report": report, "markdown": md, "thresholds": rules.get("thr
     before: beforeAbs,
     history: historyAbsList,
     names,
+    scene_names: Array.isArray(sceneNames) ? sceneNames.filter(Boolean) : [],
     terms,
   };
 
@@ -637,7 +640,7 @@ export function appendStyleLearning({
         .slice(0, 40);
       const block = `### 标杆（${chapterKey} 自动沉淀）：${cleanTitle}\n\`\`\`text\n${normalizedSample}\n\`\`\`\n`;
 
-      const sec2Idx = raw.search(/\n##\s*(?:二、|[^\n]*正向常驻|[^\n]*Positive Anchors)/i);
+      const sec2Idx = raw.search(/\n##\s*(?:(?:二|三|四|五)、[^\n]*(?:正向常驻|Positive Anchors|常驻正向文风锚点|五维文学特征|动态微调槽)|[^\n]*(?:正向常驻|Positive Anchors|动态微调槽))/i);
       if (sec2Idx !== -1) {
         const beforeSec2 = raw.slice(0, sec2Idx);
         const hrMatch = beforeSec2.match(/\n---\s*$/);
@@ -648,14 +651,15 @@ export function appendStyleLearning({
           raw = `${beforeSec2.trimEnd()}\n\n${block}\n${raw.slice(sec2Idx)}`;
         }
       } else {
-        raw = `${raw.trimEnd()}\n\n## 一、监制认可的标杆样文\n\n${block}`;
+        raw = `${raw.trimEnd()}\n\n## 一、本书专属标杆样文\n\n${block}`;
       }
       sampleAdded = cleanTitle;
       modified = true;
     }
   }
 
-  // 2) Append positive style insights at the end of Section 2
+  // 2) Append positive style insights into Dynamic Learning slot first (v2.0 / v1.2 compatible),
+  //    falling back to Positive Anchors (NEVER matching bare "二、五维文学特征拆解").
   const cleanedInsights = (Array.isArray(insights) ? insights : [])
     .map((x) =>
       String(x || '')
@@ -676,19 +680,23 @@ export function appendStyleLearning({
 
   if (uniqueNew.length > 0) {
     const bullets = uniqueNew.map((item) => `- ${item}（${chapterKey} 学习）`).join('\n');
-    const sec2Match = raw.match(/##\s*(?:二、|[^\n]*正向常驻|[^\n]*Positive Anchors)[^\n]*\n/i);
-    if (sec2Match) {
-      const startAfterHeading = sec2Match.index + sec2Match[0].length;
+    const dynMatch = raw.match(/##\s*[^\n]*(?:动态微调槽|Dynamic Learning)[^\n]*\n/i);
+    const permMatch = raw.match(/##\s*[^\n]*(?:正向常驻|Positive Anchors|常驻正向文风锚点)[^\n]*\n/i);
+    const targetMatch = dynMatch || permMatch;
+    if (targetMatch) {
+      const startAfterHeading = targetMatch.index + targetMatch[0].length;
       const rest = raw.slice(startAfterHeading);
       const nextH2 = rest.search(/\n##\s+/);
+      const secBody = nextH2 !== -1 ? rest.slice(0, nextH2) : rest;
+      const cleanedSecBody = secBody.replace(/\n?-\s*[（(]待首章审校后滚动填写[）)]\s*/g, '\n');
       if (nextH2 !== -1) {
-        const insertAt = startAfterHeading + nextH2;
-        raw = `${raw.slice(0, insertAt).trimEnd()}\n${bullets}\n${raw.slice(insertAt)}`;
+        const afterSec = rest.slice(nextH2);
+        raw = `${raw.slice(0, startAfterHeading)}${cleanedSecBody.trimEnd()}\n${bullets}\n${afterSec}`;
       } else {
-        raw = `${raw.trimEnd()}\n${bullets}\n`;
+        raw = `${raw.slice(0, startAfterHeading)}${cleanedSecBody.trimEnd()}\n${bullets}\n`;
       }
     } else {
-      raw = `${raw.trimEnd()}\n\n## 二、正向常驻写作锚点（Positive Anchors）\n\n${bullets}\n`;
+      raw = `${raw.trimEnd()}\n\n## 三、本书动态微调槽（Dynamic Learning）\n\n${bullets}\n`;
     }
     insightsAdded.push(...uniqueNew);
     modified = true;

@@ -44,12 +44,35 @@ def _apply_override(rules: dict[str, Any], override: dict[str, Any]) -> None:
         rules["thresholds"].update(override["thresholds"])
     if override.get("precision_unit_regex"):
         rules["precision_unit_regex"] = override["precision_unit_regex"]
+    if override.get("precision_unit_add_patterns"):
+        extra = [p for p in override["precision_unit_add_patterns"] if p]
+        if extra:
+            rules["precision_unit_regex"] = f"(?:{rules['precision_unit_regex']})|" + "|".join(f"(?:{p})" for p in extra)
     if override.get("precision_allowlist"):
         rules["precision_allowlist"] = _merge_list_unique(
             rules.get("precision_allowlist", []),
             override["precision_allowlist"],
             [],
         )
+    if override.get("normal_word_families"):
+        fam_map = rules.setdefault("normal_word_families", {})
+        for fkey, fval in override["normal_word_families"].items():
+            if not isinstance(fval, dict):
+                continue
+            if fkey not in fam_map:
+                fam_map[fkey] = copy.deepcopy(fval)
+                continue
+            tgt = fam_map[fkey]
+            for k in ("label", "max_per_1k", "min_hits"):
+                if k in fval:
+                    tgt[k] = fval[k]
+            if fval.get("terms") or fval.get("add_terms") or fval.get("remove_terms"):
+                base_terms = fval.get("terms") if "terms" in fval else tgt.get("terms", [])
+                tgt["terms"] = _merge_list_unique(
+                    base_terms,
+                    fval.get("add_terms", []),
+                    fval.get("remove_terms", []),
+                )
     add_terms = override.get("add_terms") or {}
     remove_terms = override.get("remove_terms") or {}
     all_keys = set(add_terms.keys()) | set(remove_terms.keys())
@@ -415,11 +438,19 @@ def analyze_pain_points(text: str, rules: dict[str, Any]) -> dict[str, Any]:
     stiff_verb_hits = find_term_hits(lines, rules.get("stiff_written_verbs", []))
     stiff_verb_total = sum(len(v) for v in stiff_verb_hits.values())
     stiff_verb_per_1k = round(stiff_verb_total * 1000 / chars, 2)
+    pseudo_hits = find_term_hits(lines, rules.get("pseudo_literary_terms", []))
+    pseudo_total = sum(len(v) for v in pseudo_hits.values())
+    pseudo_per_1k = round(pseudo_total * 1000 / chars, 2)
+    pseudo_alert = pseudo_total >= 2 and pseudo_per_1k > th.get("pseudo_literary_max_per_1k", 1.2)
+    comp_hits = find_regex_hits(lines, rules.get("compression_formula_patterns", []))
+    comp_alert = len(comp_hits) >= th.get("compression_formula_warn_count", 2)
     p2_alert = (
         bool(forced_hits)
         or bool(short_runs)
         or (chars >= 500 and buffer_per_1k < th["buffer_min_per_1k"])
         or (chars >= 500 and stiff_verb_per_1k > th.get("stiff_verb_max_per_1k", 1.5))
+        or pseudo_alert
+        or comp_alert
     )
 
     # P3: Precision numbers / metric units
@@ -463,6 +494,81 @@ def analyze_pain_points(text: str, rules: dict[str, Any]) -> dict[str, Any]:
     burst_max = th.get("burst_adverb_max_per_1k", 2.5)
     burst_alert = burst_total >= 4 and burst_per_1k > burst_max
 
+    # Remaining 6 normal word families (OVERUSED_NORMAL_WORDS.md)
+    word_families_out: dict[str, Any] = {}
+    word_families_alert_count = 0
+    for fkey, fcfg in (rules.get("normal_word_families") or {}).items():
+        if not isinstance(fcfg, dict):
+            continue
+        fterms = fcfg.get("terms") or []
+        fhits = find_term_hits(lines, fterms)
+        ftotal = sum(len(v) for v in fhits.values())
+        fper_1k = round(ftotal * 1000 / chars, 2)
+        fmax = float(fcfg.get("max_per_1k", 3.0))
+        fmin_hits = int(fcfg.get("min_hits", 4))
+        falert = ftotal >= fmin_hits and fper_1k > fmax
+        if falert:
+            word_families_alert_count += 1
+        word_families_out[fkey] = {
+            "label": fcfg.get("label", fkey),
+            "total": ftotal,
+            "per_1k": fper_1k,
+            "max_per_1k": fmax,
+            "min_hits": fmin_hits,
+            "alert": falert,
+            "hits": fhits,
+        }
+
+    # V2 structure checks: tail preach, simile stacking, multi-smell, standalone short para runs
+    tail_win = int(th.get("tail_paragraphs_window", 4))
+    non_empty_idx = [i for i, ln in enumerate(lines) if ln.strip()]
+    tail_indices = set(non_empty_idx[-tail_win:]) if tail_win > 0 else set()
+    tail_lines = [ln if i in tail_indices else "" for i, ln in enumerate(lines)]
+    tail_preach_hits = find_regex_hits(tail_lines, rules.get("tail_preach_patterns", []))
+
+    simile_hits = find_regex_hits(lines, rules.get("simile_patterns", []))
+    simile_per_1k = round(len(simile_hits) * 1000 / chars, 2)
+    simile_alert = len(simile_hits) >= 4 and simile_per_1k > th.get("simile_max_per_1k", 2.0)
+
+    multi_smell_hits = find_regex_hits(lines, rules.get("multi_smell_patterns", []))
+
+    sp_max_len = int(th.get("short_para_max_len", 18))
+    sp_min_run = int(th.get("short_para_min_run", 4))
+    short_para_runs: list[dict[str, Any]] = []
+    cur_sp: list[tuple[int, str]] = []
+    for idx, ln in enumerate(lines, start=1):
+        s = ln.strip()
+        if not s:
+            continue
+        if (
+            not s.startswith(DIALOGUE_LINE_START)
+            and cjk_count(s) <= sp_max_len
+            and len(split_sentences(s)) <= 1
+        ):
+            cur_sp.append((idx, s))
+        else:
+            if len(cur_sp) >= sp_min_run:
+                short_para_runs.append(
+                    {
+                        "start_line": cur_sp[0][0],
+                        "end_line": cur_sp[-1][0],
+                        "count": len(cur_sp),
+                        "sample": " / ".join(t for _, t in cur_sp[:4]),
+                    }
+                )
+            cur_sp = []
+    if len(cur_sp) >= sp_min_run:
+        short_para_runs.append(
+            {
+                "start_line": cur_sp[0][0],
+                "end_line": cur_sp[-1][0],
+                "count": len(cur_sp),
+                "sample": " / ".join(t for _, t in cur_sp[:4]),
+            }
+        )
+
+    v2_struct_alert = bool(tail_preach_hits) or simile_alert or bool(multi_smell_hits) or bool(short_para_runs)
+
     return {
         "P1_contrast": {
             "count": len(p1_hits),
@@ -480,6 +586,11 @@ def analyze_pain_points(text: str, rules: dict[str, Any]) -> dict[str, Any]:
             "stiff_verb_total": stiff_verb_total,
             "stiff_verb_per_1k": stiff_verb_per_1k,
             "stiff_verb_hits": stiff_verb_hits,
+            "pseudo_literary_total": pseudo_total,
+            "pseudo_literary_per_1k": pseudo_per_1k,
+            "pseudo_literary_hits": pseudo_hits,
+            "compression_formula_count": len(comp_hits),
+            "compression_formula_hits": comp_hits,
             "alert": p2_alert,
         },
         "P3_precision": {
@@ -520,6 +631,32 @@ def analyze_pain_points(text: str, rules: dict[str, Any]) -> dict[str, Any]:
             "burst_max_per_1k": burst_max,
             "burst_hits": burst_hits,
             "burst_alert": burst_alert,
+            "word_families": word_families_out,
+            "word_families_alert_count": word_families_alert_count,
+        },
+        "V2_structure": {
+            "tail_preach": {
+                "count": len(tail_preach_hits),
+                "alert": bool(tail_preach_hits),
+                "hits": tail_preach_hits,
+            },
+            "similes": {
+                "count": len(simile_hits),
+                "per_1k": simile_per_1k,
+                "alert": simile_alert,
+                "hits": simile_hits,
+            },
+            "multi_smell": {
+                "count": len(multi_smell_hits),
+                "alert": bool(multi_smell_hits),
+                "hits": multi_smell_hits,
+            },
+            "short_para_runs": {
+                "count": len(short_para_runs),
+                "alert": bool(short_para_runs),
+                "runs": short_para_runs,
+            },
+            "alert": v2_struct_alert,
         },
     }
 
@@ -548,20 +685,26 @@ def analyze_cross_chapter(
     current_text: str,
     history_texts: list[tuple[str, str]],
     rules: dict[str, Any],
+    ignore_terms: list[str] | None = None,
 ) -> list[dict[str, Any]]:
     if not history_texts:
         return []
     th = rules["thresholds"]
     min_cur = th["crossep_min_hits_in_current"]
     min_chapters = th["crossep_min_chapters"]
-    stopwords = set(rules.get("crossep_stopwords", []))
+    slow_burn_min = int(th.get("crossep_slow_burn_min_chapters", 4))
+    stopwords = set(rules.get("crossep_stopwords", [])) | {t for t in (ignore_terms or []) if t}
 
     cur_counts = _extract_ngrams(current_text)
     hist_counters = [(name, _extract_ngrams(body)) for name, body in history_texts]
 
     raw_candidates: list[dict[str, Any]] = []
     for phrase, cur_cnt in cur_counts.items():
-        if cur_cnt < min_cur or _is_stop_phrase(phrase, stopwords):
+        if cur_cnt < 1 or _is_stop_phrase(phrase, stopwords):
+            continue
+        is_normal = cur_cnt >= min_cur
+        is_slow_burn_cand = cur_cnt == 1 and len(phrase) >= 4
+        if not is_normal and not is_slow_burn_cand:
             continue
         matched_hist = []
         hist_total = 0
@@ -570,7 +713,9 @@ def analyze_cross_chapter(
                 matched_hist.append(f"{name}({hc[phrase]})")
                 hist_total += hc[phrase]
         chapters_seen = 1 + len(matched_hist)
-        if chapters_seen >= min_chapters and matched_hist:
+        if (is_normal and chapters_seen >= min_chapters and matched_hist) or (
+            is_slow_burn_cand and chapters_seen >= slow_burn_min and matched_hist
+        ):
             raw_candidates.append(
                 {
                     "phrase": phrase,
@@ -578,6 +723,7 @@ def analyze_cross_chapter(
                     "history_total": hist_total,
                     "chapters": chapters_seen,
                     "sources": matched_hist,
+                    "slow_burn": not is_normal,
                 }
             )
 
@@ -652,18 +798,24 @@ def build_report(
     names: list[str] | None = None,
     terms: list[str] | None = None,
     meta: dict[str, Any] | None = None,
+    scene_names: list[str] | None = None,
 ) -> dict[str, Any]:
     text = file_path.read_text(encoding="utf-8")
     history_texts = [(p.name, p.read_text(encoding="utf-8")) for p in (history_paths or [])]
+    active_meta = dict(meta or {"active_packs": []})
+    check_names = list(scene_names) if scene_names else list(names or [])
+    if scene_names:
+        active_meta["scene_names"] = list(scene_names)
+    ignore_terms = list(names or []) + list(scene_names or [])
     report: dict[str, Any] = {
         "file": str(file_path),
-        "meta": meta or {"active_packs": []},
+        "meta": active_meta,
         "metrics": analyze_metrics(text, rules),
         "pain_points": analyze_pain_points(text, rules),
-        "cross_chapter": analyze_cross_chapter(text, history_texts, rules),
+        "cross_chapter": analyze_cross_chapter(text, history_texts, rules, ignore_terms=ignore_terms),
     }
-    if names or terms:
-        report["guardrails"] = check_guardrails(text, names or [], terms or [])
+    if check_names or terms:
+        report["guardrails"] = check_guardrails(text, check_names, terms or [])
     return report
 
 
@@ -733,10 +885,15 @@ def render_markdown(report: dict[str, Any], rules: dict[str, Any]) -> str:
     lines.append(
         f"- **P2 压缩/单字/怪词与书面动词** {_badge(p2['alert'], 'yellow')}：硬凑词 {p2['forced_total']} 处｜"
         f"书面注水动词 {p2['stiff_verb_total']} 处（{p2['stiff_verb_per_1k']}/千字）｜"
+        f"伪书面词 {p2.get('pseudo_literary_total', 0)} 处｜"
+        f"X一Y压缩 {p2.get('compression_formula_count', 0)} 处｜"
         f"短碎句连排 {len(p2['short_runs'])} 处｜自然缓冲词 {p2['buffer_total']}（{p2['buffer_per_1k']}/千字，建议≥{th['buffer_min_per_1k']}）"
     )
     lines.extend(_format_term_hits(p2["forced_hits"], limit=6))
     lines.extend(_format_term_hits(p2["stiff_verb_hits"], limit=8))
+    lines.extend(_format_term_hits(p2.get("pseudo_literary_hits", {}), limit=6))
+    for h in p2.get("compression_formula_hits", [])[:5]:
+        lines.append(f"  - X一Y压缩 L{h['line']} `{h['match']}`：{h['snippet']}")
     for r in p2["short_runs"][:4]:
         lines.append(f"  - 短句连排 L{r['start_line']}-L{r['end_line']}（{r['count']}句）：{r['sample']}")
 
@@ -789,6 +946,32 @@ def render_markdown(report: dict[str, Any], rules: dict[str, Any]) -> str:
     )
     if m7.get("burst_alert"):
         lines.extend(_format_term_hits(m7.get("burst_hits", {}), limit=6))
+    for fdata in (m7.get("word_families") or {}).values():
+        if fdata.get("alert"):
+            lines.append(
+                f"- {fdata['label']} [黄灯]：{fdata['total']} 处（{fdata['per_1k']}/千字，软上限 {fdata['max_per_1k']}）"
+            )
+            lines.extend(_format_term_hits(fdata.get("hits", {}), limit=5))
+
+    v2s = p.get("V2_structure")
+    if v2s and v2s.get("alert"):
+        lines.append("\n## 结构与章尾专项（v2.0）")
+        if v2s["tail_preach"]["alert"]:
+            lines.append(f"- **章尾升华/小结句** [黄灯]：{v2s['tail_preach']['count']} 处")
+            for h in v2s["tail_preach"]["hits"][:4]:
+                lines.append(f"  - L{h['line']} `{h['match']}`：{h['snippet']}")
+        if v2s["similes"]["alert"]:
+            lines.append(
+                f"- **明喻密度偏高** [黄灯]：{v2s['similes']['count']} 处（{v2s['similes']['per_1k']}/千字）"
+            )
+        if v2s["multi_smell"]["alert"]:
+            lines.append(f"- **三联气味堆叠** [黄灯]：{v2s['multi_smell']['count']} 处")
+            for h in v2s["multi_smell"]["hits"][:4]:
+                lines.append(f"  - L{h['line']}：{h['snippet']}")
+        if v2s["short_para_runs"]["alert"]:
+            lines.append(f"- **独行短段连排** [黄灯]：{v2s['short_para_runs']['count']} 组")
+            for r in v2s["short_para_runs"]["runs"][:3]:
+                lines.append(f"  - L{r['start_line']}-L{r['end_line']}（{r['count']}段）：{r['sample']}")
 
     if "guardrails" in report:
         g = report["guardrails"]
@@ -806,7 +989,8 @@ def render_markdown(report: dict[str, Any], rules: dict[str, Any]) -> str:
         lines.append("\n## 跨章重复短语（防串章复读）")
         for item in report["cross_chapter"][:10]:
             srcs = "、".join(item["sources"][:3])
-            lines.append(f"- `{item['phrase']}`：本章×{item['current_count']}｜见于 {srcs}")
+            sb_tag = f" [跨{item['chapters']}章慢毒]" if item.get("slow_burn") else ""
+            lines.append(f"- `{item['phrase']}`{sb_tag}：本章×{item['current_count']}｜见于 {srcs}")
 
     if "comparison" in report:
         c = report["comparison"]
@@ -851,6 +1035,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--before", type=Path, default=None, help="Previous draft for delta & P6 spike check")
     parser.add_argument("--history", type=Path, nargs="+", default=None, help="Prior chapters for cross-chapter phrase check")
     parser.add_argument("--names", type=str, default=None, help="Comma-separated required character names")
+    parser.add_argument("--scene-names", type=str, default=None, help="Comma-separated scene-present character names")
     parser.add_argument("--terms", type=str, default=None, help="Comma-separated required worldview terms")
     parser.add_argument("--format", choices=("md", "json"), default="md", help="Output format")
     args = parser.parse_args(argv)
@@ -871,8 +1056,9 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
     names = _merge_list_unique(meta["required_names"], _parse_csv(args.names), [])
+    scene_names = _parse_csv(args.scene_names)
     terms = _merge_list_unique(meta["required_terms"], _parse_csv(args.terms), [])
-    report = build_report(args.file, rules, args.history, names, terms, meta=meta)
+    report = build_report(args.file, rules, args.history, names, terms, meta=meta, scene_names=scene_names or None)
     if args.before:
         if not args.before.is_file():
             print(f"Error: --before file not found: {args.before}", file=sys.stderr)

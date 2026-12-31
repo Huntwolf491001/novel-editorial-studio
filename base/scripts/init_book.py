@@ -59,13 +59,42 @@ def init_book(
     finals_dir = book_dir / "finals"
     finals_dir.mkdir(parents=True, exist_ok=True)
     (finals_dir / ".gitkeep").write_text("", encoding="utf-8")
+    for sub in ("outlines", "prompts", "kb"):
+        sub_dir = book_dir / sub
+        sub_dir.mkdir(parents=True, exist_ok=True)
+        (sub_dir / ".gitkeep").write_text("", encoding="utf-8")
+
+    volumes_path = book_dir / "volumes.json"
+    if not volumes_path.exists() or force:
+        volumes_path.write_text(json.dumps({"volumes": []}, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+    mem_dir = book_dir / "memory"
+    mem_dir.mkdir(parents=True, exist_ok=True)
+    mem_path = mem_dir / "state.json"
+    if not mem_path.exists() or force:
+        initial_memory = {
+            "version": 1,
+            "updatedAt": "",
+            "currentTime": "",
+            "currentLocation": "",
+            "activeCast": [],
+            "characterStates": [],
+            "foreshadowing": [],
+            "chapterSummaries": [],
+            "volumeSummaries": [],
+        }
+        mem_path.write_text(json.dumps(initial_memory, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
     book_config = {
+        "version": "2.0",
         "slug": slug,
         "title": title,
         "writer_model": writer_model,
         "platform": platform,
+        "pov_mode": "third_limited",
+        "target_words": "4000-5000",
         "packs": packs,
+        "knowledge_bases": [],
         "thresholds": {},
         "precision_allowlist": [],
         "required_names": [],

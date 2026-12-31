@@ -392,12 +392,22 @@ export interface PrescanResult {
       dialogue_ratio: number;
     };
     comparison?: {
+      cjk_delta?: number;
+      P6_neg_delta?: number;
+      P2_buffer_per_1k_delta?: number;
       before_chars?: number;
       after_chars?: number;
       char_delta?: number;
       negation_delta?: number;
       buffer_delta?: number;
     };
+    cross_chapter?: {
+      phrase: string;
+      current_count: number;
+      chapters: number;
+      sources: string[];
+      slow_burn?: boolean;
+    }[];
     pain_points: {
       P1_contrast: { count: number; per_1k: number; alert: boolean; hits: PrescanHit[] };
       P2_compression: {
@@ -406,13 +416,40 @@ export interface PrescanResult {
         forced_hits: Record<string, PrescanHit[]>;
         stiff_verb_total: number;
         stiff_verb_hits: Record<string, PrescanHit[]>;
+        pseudo_literary_total?: number;
+        pseudo_literary_hits?: Record<string, PrescanHit[]>;
+        compression_formula_count?: number;
+        compression_formula_hits?: PrescanHit[];
         buffer_per_1k: number;
       };
       P3_precision: { count: number; alert: boolean; hits: PrescanHit[] };
-      P4_inflation: { total: number; per_1k: number; alert: boolean; rear_inflating: boolean; hits?: PrescanHit[] };
+      P4_inflation: {
+        total: number;
+        per_1k: number;
+        alert: boolean;
+        rear_inflating: boolean;
+        hits?: Record<string, PrescanHit[]>;
+        adj_stacks?: { line: number; reason: string; snippet: string }[];
+      };
       P5_jargon: { total: number; alert: boolean; modern_hits: Record<string, PrescanHit[]>; era_hits: Record<string, PrescanHit[]> };
       P6_defensive_negation: { alert: boolean; pattern_count: number; pattern_hits: PrescanHit[] };
-      M7_cliches: { ai_total: number; burst_per_1k: number; burst_alert: boolean };
+      M7_cliches: {
+        ai_total: number;
+        burst_per_1k: number;
+        burst_alert: boolean;
+        word_families_alert_count?: number;
+        word_families?: Record<
+          string,
+          { label: string; total: number; per_1k: number; max_per_1k: number; alert: boolean; hits: Record<string, PrescanHit[]> }
+        >;
+      };
+      V2_structure?: {
+        alert: boolean;
+        tail_preach: { count: number; alert: boolean; hits: PrescanHit[] };
+        similes: { count: number; per_1k: number; alert: boolean; hits: PrescanHit[] };
+        multi_smell: { count: number; alert: boolean; hits: PrescanHit[] };
+        short_para_runs: { count: number; alert: boolean; runs: { start_line: number; end_line: number; count: number; sample: string }[] };
+      };
     };
   };
 }

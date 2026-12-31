@@ -1,6 +1,6 @@
 {
-  "version": "1.2",
-  "description": "中文小说通用去 AI 味规则底座（配合 config/packs/ 与单书 book_config.json 叠加使用）",
+  "version": "2.0",
+  "description": "中文小说通用去 AI 味规则底座 v2.0（7 大正常词族 + 伪书面/单字压缩 + 结构与章尾审计）",
   "thresholds": {
     "contrast_max_per_1k": 0.6,
     "contrast_cluster_window": 500,
@@ -8,6 +8,8 @@
     "short_sentence_min_run": 4,
     "buffer_min_per_1k": 1.5,
     "stiff_verb_max_per_1k": 1.5,
+    "pseudo_literary_max_per_1k": 1.2,
+    "compression_formula_warn_count": 2,
     "inflation_max_per_1k": 2.0,
     "inflation_rear_ratio": 1.8,
     "negation_spike_ratio": 1.4,
@@ -17,7 +19,12 @@
     "genre_cliche_warn_count": 3,
     "crossep_min_chapters": 2,
     "crossep_min_hits_in_current": 2,
-    "burst_adverb_max_per_1k": 2.5
+    "crossep_slow_burn_min_chapters": 4,
+    "burst_adverb_max_per_1k": 2.5,
+    "simile_max_per_1k": 2.0,
+    "short_para_max_len": 18,
+    "short_para_min_run": 4,
+    "tail_paragraphs_window": 4
   },
   "burst_adverbs": [
     "猛地",
@@ -33,7 +40,87 @@
     "登时",
     "立刻",
     "彻底",
-    "剧烈"
+    "剧烈",
+    "突然",
+    "忽然",
+    "牢牢",
+    "紧紧",
+    "重重"
+  ],
+  "normal_word_families": {
+    "soft_adverbs": {
+      "label": "弱化/柔光副词",
+      "max_per_1k": 2.5,
+      "min_hits": 4,
+      "terms": ["微微", "缓缓", "轻轻", "淡淡", "慢慢", "略微", "稍稍", "隐约", "隐隐", "悄然", "静静", "默默"]
+    },
+    "hedging_fillers": {
+      "label": "虚化/兜底词",
+      "max_per_1k": 3.5,
+      "min_hits": 5,
+      "terms": ["仿佛", "似乎", "好像", "宛如", "犹如", "几乎", "依然", "终究", "竟然", "居然", "莫名", "下意识", "不由得", "不禁", "不由自主", "一丝", "一抹", "几分", "些许", "某种"]
+    },
+    "body_part_ticks": {
+      "label": "高频器官打卡",
+      "max_per_1k": 2.8,
+      "min_hits": 4,
+      "terms": ["嘴角", "眼底", "瞳孔", "喉结", "指节", "眉头", "眉心", "脊背", "太阳穴", "青筋", "胸腔"]
+    },
+    "dark_primer_adjs": {
+      "label": "氛围/暗黑底漆",
+      "max_per_1k": 3.5,
+      "min_hits": 5,
+      "terms": ["冰冷", "沉重", "沉闷", "昏暗", "昏黄", "漆黑", "惨白", "微弱", "沙哑", "嘶哑", "干涩", "低沉", "尖锐", "刺耳", "刺鼻", "阴沉", "死寂", "压抑", "凛冽", "锐利", "深邃"]
+    },
+    "lazy_atmosphere_verbs": {
+      "label": "氛围流淌与懒惰视线",
+      "max_per_1k": 3.5,
+      "min_hits": 5,
+      "terms": ["弥漫", "蔓延", "翻涌", "交织", "勾勒", "渲染", "笼罩", "渗透", "滑过", "掠过", "吞噬", "裹挟", "凝固", "消散", "瓦解", "盯着", "打量", "凝视", "扫视", "审视", "僵住", "顿住", "冷笑", "嗤笑", "轻笑"]
+    },
+    "bookish_connectors": {
+      "label": "书面衔接填充词",
+      "max_per_1k": 3.0,
+      "min_hits": 5,
+      "terms": ["紧接着", "随即", "旋即", "片刻", "良久", "此刻", "此时", "与此同时", "然而", "此外", "因此", "于是", "偏偏", "取而代之", "显而易见"]
+    }
+  },
+  "pseudo_literary_terms": [
+    "颔首",
+    "沉声",
+    "冷声",
+    "抬眸",
+    "垂眸",
+    "微蹙",
+    "轻嗤",
+    "须臾",
+    "片晌",
+    "倏地",
+    "忖道",
+    "拭去",
+    "轻启",
+    "薄唇",
+    "眸光"
+  ],
+  "compression_formula_patterns": [
+    "(?:脚步|身形|呼吸|动作|神色|脸色|眼神|目光|心头|心里|眉头|眉心|瞳孔|手指|指尖|喉头|唇角)一(?:滞|顿|紧|凛|沉|凝|缩|震|颤|窒|亮|暗|皱|蹙|扬|勾)"
+  ],
+  "tail_preach_patterns": [
+    "这一刻起[^。！？\\n]{0,20}(?:注定|明白|知道)",
+    "谁也没(?:再)?提",
+    "或许这就是",
+    "多了几分默契",
+    "这一夜注定",
+    "(?:命运的齿轮|真正的风暴|真正的游戏)[^。！？\\n]{0,12}(?:开始|转动)",
+    "这一切才刚刚开始",
+    "无论前路[^。！？\\n]{0,20}(?:终究|都要|总会)"
+  ],
+  "simile_patterns": [
+    "(?:像|好似|仿佛|宛如|犹如)[^，。！？\\n]{2,16}(?:一样|一般|似的)"
+  ],
+  "multi_smell_patterns": [
+    "[^。！？\\n]{0,12}(?:混着|夹杂着|裹着|掺着)[^。！？\\n]{1,14}(?:混着|夹杂着|裹着|掺着)[^。！？\\n]{1,14}(?:味|气息|香气|臭气)",
+    "(?:气味|气息|味道)[^。！？\\n]{0,24}(?:混着|夹杂着|掺着)[^。！？\\n]{1,16}(?:混着|夹杂着|掺着)"
   ],
   "contrast_patterns": [
     "(?<!是)不是[^。！？\\n]{1,30}而是",
