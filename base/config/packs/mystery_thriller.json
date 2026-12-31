@@ -1,0 +1,25 @@
+{
+  "name": "mystery_thriller",
+  "label": "悬疑 / 刑侦 / 无限流",
+  "description": "收紧极值形容词上限防提前透支惊悚感，拦截元叙事词与套路推理口号",
+  "thresholds": {
+    "inflation_max_per_1k": 1.6
+  },
+  "precision_unit_regex": null,
+  "add_terms": {
+    "modern_jargon": [
+      "上帝视角",
+      "剧情杀"
+    ],
+    "genre_cliches": [
+      "细思极恐",
+      "毛骨悚然",
+      "背脊发凉",
+      "真相只有一个",
+      "一切都串联起来了",
+      "真正的游戏才刚刚开始",
+      "无上破限"
+    ]
+  },
+  "remove_terms": {}
+}

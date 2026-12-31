@@ -1,0 +1,27 @@
+{
+  "name": "furry_beastfolk",
+  "label": "福瑞 / 兽人",
+  "description": "监控高频兽人萌点词重复使用（单章>=3次提醒换写法，保留物种可爱感不封杀）",
+  "thresholds": {
+    "genre_cliche_warn_count": 3
+  },
+  "precision_unit_regex": null,
+  "add_terms": {
+    "genre_cliches": [
+      "耳尖泛红",
+      "耳朵耷拉",
+      "尾巴摇成螺旋桨",
+      "竖瞳骤缩",
+      "瞳孔缩成竖线",
+      "毛茸茸的尾巴",
+      "喉间滚出",
+      "低沉的咕噜",
+      "炸了毛",
+      "耳朵警觉地竖起",
+      "尾巴扫过",
+      "爪垫",
+      "肉垫"
+    ]
+  },
+  "remove_terms": {}
+}

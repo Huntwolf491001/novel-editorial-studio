@@ -1,0 +1,20 @@
+{
+  "name": "tomato_webnovel",
+  "label": "番茄小说平台节奏包",
+  "description": "针对番茄多维统计审核收紧纯对话连排、对比句与极值词上限，拦截空洞章尾钩子",
+  "thresholds": {
+    "dialogue_pingpong_max": 5,
+    "inflation_max_per_1k": 1.8,
+    "contrast_max_per_1k": 0.5
+  },
+  "precision_unit_regex": null,
+  "add_terms": {
+    "general_ai_cliches": [
+      "真正的风暴才刚刚开始",
+      "命运的齿轮开始转动",
+      "殊不知",
+      "这一切才刚刚开始"
+    ]
+  },
+  "remove_terms": {}
+}

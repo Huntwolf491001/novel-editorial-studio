@@ -1,0 +1,26 @@
+{
+  "name": "urban_realistic",
+  "label": "现代都市 / 现实职场",
+  "description": "放行日常时间距离（五分钟/两公里），严打微尺度装逼数字、伪专业黑话与流水线外貌",
+  "thresholds": {},
+  "precision_unit_regex": null,
+  "add_terms": {
+    "genre_cliches": [
+      "冷白锁骨",
+      "宽肩窄腰",
+      "锋利鼻梁",
+      "放归山林的猎豹",
+      "保养极好的冷艳脸庞",
+      "顶级建模脸",
+      "泼天富贵"
+    ]
+  },
+  "remove_terms": {
+    "forced_imagery_terms": [
+      "降噪"
+    ],
+    "modern_jargon": [
+      "降噪模式"
+    ]
+  }
+}

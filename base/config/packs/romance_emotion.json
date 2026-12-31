@@ -1,0 +1,29 @@
+{
+  "name": "romance_emotion",
+  "label": "言情 / 女频情感",
+  "description": "高敏监控流水线外貌与生理八股重复（单章>=2次即亮黄灯），保留拉扯张力",
+  "thresholds": {
+    "genre_cliche_warn_count": 2
+  },
+  "precision_unit_regex": null,
+  "add_terms": {
+    "genre_cliches": [
+      "冷白锁骨",
+      "宽肩窄腰",
+      "锋利鼻梁",
+      "喉结滚动",
+      "指节泛白",
+      "指节发白",
+      "眼底闪过",
+      "耳尖泛红",
+      "嘴角勾起",
+      "呼吸一滞",
+      "心跳漏了一拍",
+      "眼尾泛红",
+      "声音低沉富有磁性",
+      "嗓音沙哑得不成样子",
+      "稳稳接住"
+    ]
+  },
+  "remove_terms": {}
+}

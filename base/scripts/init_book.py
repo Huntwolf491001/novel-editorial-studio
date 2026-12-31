@@ -1,0 +1,141 @@
+#!/usr/bin/env python3
+"""Scaffold an isolated per-book editorial workspace under books/<slug>/."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import sys
+from pathlib import Path
+
+SLUG_RE = re.compile(r"^[a-zA-Z0-9_-]+$")
+BOOK_DOCS = ("story_bible.md", "character_voices.md", "style_anchors.md", "expression_log.md")
+
+
+def _parse_packs(raw: str | None) -> list[str]:
+    if not raw:
+        return []
+    out: list[str] = []
+    for item in raw.split(","):
+        name = item.strip()
+        if name and name not in out:
+            out.append(name)
+    return out
+
+
+def init_book(
+    root: Path,
+    slug: str,
+    title: str,
+    packs: list[str],
+    writer_model: str,
+    platform: str,
+    force: bool = False,
+) -> Path:
+    if not SLUG_RE.match(slug):
+        raise ValueError(f"Invalid book slug '{slug}': use only letters, digits, '_' and '-'.")
+
+    packs_dir = root / "config" / "packs"
+    for pname in packs:
+        pack_file = packs_dir / f"{pname}.json"
+        if not pack_file.is_file():
+            available = sorted(p.stem for p in packs_dir.glob("*.json"))
+            raise ValueError(
+                f"Unknown rule pack '{pname}'. Available packs: {', '.join(available)}"
+            )
+
+    book_dir = root / "books" / slug
+    if book_dir.exists() and any(book_dir.iterdir()) and not force:
+        raise FileExistsError(
+            f"Book directory already exists and is not empty: {book_dir} (use --force to overwrite)."
+        )
+
+    templates_dir = root / "templates"
+    book_dir.mkdir(parents=True, exist_ok=True)
+    drafts_dir = book_dir / "drafts"
+    drafts_dir.mkdir(parents=True, exist_ok=True)
+    (drafts_dir / ".gitkeep").write_text("", encoding="utf-8")
+    finals_dir = book_dir / "finals"
+    finals_dir.mkdir(parents=True, exist_ok=True)
+    (finals_dir / ".gitkeep").write_text("", encoding="utf-8")
+
+    book_config = {
+        "slug": slug,
+        "title": title,
+        "writer_model": writer_model,
+        "platform": platform,
+        "packs": packs,
+        "thresholds": {},
+        "precision_allowlist": [],
+        "required_names": [],
+        "required_terms": [],
+        "add_terms": {
+            "modern_jargon": [],
+            "era_anachronisms": [],
+            "genre_cliches": [],
+            "stiff_written_verbs": [],
+        },
+        "remove_terms": {},
+    }
+    (book_dir / "book_config.json").write_text(
+        json.dumps(book_config, ensure_ascii=False, indent=2) + "\n",
+        encoding="utf-8",
+    )
+
+    header_banner = (
+        f"> **所属书目**：《{title}》（`{slug}`）｜**执笔模型**：{writer_model}｜"
+        f"**平台**：{platform}｜**挂载规则包**：{', '.join(packs) if packs else '仅通用底座'}\n\n"
+    )
+    for doc_name in BOOK_DOCS:
+        src = templates_dir / doc_name
+        body = src.read_text(encoding="utf-8")
+        lines = body.splitlines()
+        if lines and lines[0].startswith("# "):
+            rendered = lines[0] + "\n\n" + header_banner + "\n".join(lines[1:]).lstrip("\n") + "\n"
+        else:
+            rendered = header_banner + body
+        (book_dir / doc_name).write_text(rendered, encoding="utf-8")
+
+    return book_dir
+
+
+def main(argv: list[str] | None = None) -> int:
+    repo_root = Path(__file__).resolve().parent.parent
+    parser = argparse.ArgumentParser(description="Initialize an isolated novel workspace under books/<slug>/")
+    parser.add_argument("--book", required=True, help="Directory slug (letters, digits, '_' or '-')")
+    parser.add_argument("--title", required=True, help="Book title")
+    parser.add_argument("--packs", default="", help="Comma-separated rule pack names (see scripts/list_packs.py)")
+    parser.add_argument("--writer-model", default="Gemini Neon high (Gemini App)", help="Drafting AI model name")
+    parser.add_argument("--platform", default="番茄小说", help="Target publishing platform")
+    parser.add_argument("--root", type=Path, default=repo_root, help="Repository root directory")
+    parser.add_argument("--force", action="store_true", help="Overwrite an existing book workspace")
+    args = parser.parse_args(argv)
+
+    packs = _parse_packs(args.packs)
+    try:
+        book_dir = init_book(
+            args.root, args.book, args.title, packs, args.writer_model, args.platform, force=args.force
+        )
+    except (ValueError, FileExistsError) as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
+
+    print(f"已创建新书独立工作区：{book_dir}")
+    print("  - drafts/：存放原稿与过程修订稿（如 ch01_raw.md、ch01_v1.md）")
+    print("  - finals/：仅存放定稿终稿（如 ch01.md）")
+    print("\n常用命令：")
+    print(
+        f"  python3 scripts/prescan.py books/{args.book}/drafts/ch02_raw.md "
+        f"--book-config books/{args.book}/book_config.json "
+        f"--history books/{args.book}/finals/ch01.md"
+    )
+    print(
+        f"  python3 scripts/log_fix.py --book {args.book} --chapter Ch01 --category P2 "
+        "--orig \"原句\" --revised \"改后句\" --why \"归因\""
+    )
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -1,0 +1,31 @@
+{
+  "slug": "example_book",
+  "title": "示例书名（复制后修改）",
+  "writer_model": "Gemini Neon high (Gemini App)",
+  "platform": "番茄小说",
+  "packs": [
+    "western_fantasy",
+    "furry_beastfolk",
+    "tomato_webnovel"
+  ],
+  "thresholds": {
+    "contrast_max_per_1k": 0.5,
+    "inflation_max_per_1k": 1.8
+  },
+  "precision_allowlist": [],
+  "required_names": [
+    "主角名",
+    "搭档名"
+  ],
+  "required_terms": [
+    "核心地名",
+    "关键道具名"
+  ],
+  "add_terms": {
+    "modern_jargon": [],
+    "era_anachronisms": [],
+    "genre_cliches": [],
+    "stiff_written_verbs": []
+  },
+  "remove_terms": {}
+}

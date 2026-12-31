@@ -1,0 +1,703 @@
+import { useEffect, useMemo, useState } from 'react';
+import {
+  ClipboardCopy,
+  Cpu,
+  FolderOpen,
+  Globe,
+  Palette,
+  RefreshCw,
+  Terminal,
+  X,
+} from 'lucide-react';
+import type { AgyStatus, GeminiNetDiag, SidebarPrefs, StudioState } from '../types/studio';
+import { buildModelOptions } from '../lib/models';
+import { IS_MCP, studio } from '../lib/transport';
+
+interface SettingsModalProps {
+  state: StudioState;
+  agyStatus?: AgyStatus;
+  bridge?: { port: number; token: string };
+  onClose: () => void;
+  onSaved: () => void;
+  onToast: (msg: string) => void;
+}
+
+type SettingsTab = 'models' | 'appearance' | 'network' | 'dirs';
+
+const REF_ITEMS: { key: keyof SidebarPrefs['refs']; label: string }[] = [
+  { key: 'story_bible', label: '故事大纲 / 圣经 (story_bible.md)' },
+  { key: 'character_voices', label: '角色声纹 (character_voices.md)' },
+  { key: 'style_anchors', label: '文风锚点 (style_anchors.md)' },
+  { key: 'expression_log', label: '错题表达库 (expression_log.md)' },
+  { key: 'book_config', label: '单书规则配置 (book_config.json)' },
+];
+
+interface FamilyDef {
+  prefix: string;
+  label: string;
+  efforts: { id: string; label: string; modelId: string }[];
+}
+
+const PLANNER_FAMILIES: FamilyDef[] = [
+  {
+    prefix: 'gemini-4-neon',
+    label: 'Gemini 4 Neon',
+    efforts: [
+      { id: 'low', label: 'Low', modelId: 'gemini-4-neon-low' },
+      { id: 'medium', label: 'Medium', modelId: 'gemini-4-neon-medium' },
+      { id: 'high', label: 'High', modelId: 'gemini-4-neon-high' },
+      { id: 'xhigh', label: 'Extra', modelId: 'gemini-4-neon-xhigh' },
+    ],
+  },
+  {
+    prefix: 'gemini-4-carbon',
+    label: 'Gemini 4 Carbon',
+    efforts: [
+      { id: 'low', label: 'Low', modelId: 'gemini-4-carbon-low' },
+      { id: 'medium', label: 'Medium', modelId: 'gemini-4-carbon-medium' },
+      { id: 'high', label: 'High', modelId: 'gemini-4-carbon-high' },
+    ],
+  },
+  {
+    prefix: 'claude-opus-5-5',
+    label: 'Claude Opus 5.5',
+    efforts: [
+      { id: 'low', label: 'Low', modelId: 'claude-opus-5-5-low' },
+      { id: 'medium', label: 'Medium', modelId: 'claude-opus-5-5-medium' },
+      { id: 'high', label: 'High', modelId: 'claude-opus-5-5-high' },
+    ],
+  },
+];
+
+const EXECUTOR_FAMILIES: FamilyDef[] = [
+  {
+    prefix: 'gemini-helium',
+    label: 'Gemini Helium',
+    efforts: [
+      { id: 'low', label: 'Low', modelId: 'gemini-helium-low' },
+      { id: 'medium', label: 'Medium', modelId: 'gemini-helium-medium' },
+      { id: 'high', label: 'High', modelId: 'gemini-helium-high' },
+      { id: 'xhigh', label: 'Extra', modelId: 'gemini-helium-xhigh' },
+    ],
+  },
+  {
+    prefix: 'gemini-4-hydrogen',
+    label: 'Gemini 4 Hydrogen',
+    efforts: [
+      { id: 'low', label: 'Low', modelId: 'gemini-4-hydrogen-low' },
+      { id: 'medium', label: 'Medium', modelId: 'gemini-4-hydrogen-medium' },
+      { id: 'high', label: 'High', modelId: 'gemini-4-hydrogen-high' },
+      { id: 'xhigh', label: 'Extra', modelId: 'gemini-4-hydrogen-xhigh' },
+    ],
+  },
+  {
+    prefix: 'gemini-4-neon',
+    label: 'Gemini 4 Neon',
+    efforts: [
+      { id: 'low', label: 'Low', modelId: 'gemini-4-neon-low' },
+      { id: 'medium', label: 'Medium', modelId: 'gemini-4-neon-medium' },
+      { id: 'high', label: 'High', modelId: 'gemini-4-neon-high' },
+      { id: 'xhigh', label: 'Extra', modelId: 'gemini-4-neon-xhigh' },
+    ],
+  },
+  {
+    prefix: 'claude-sonnet-5-5',
+    label: 'Claude Sonnet 5.5',
+    efforts: [
+      { id: 'low', label: 'Low', modelId: 'claude-sonnet-5-5-low' },
+      { id: 'medium', label: 'Medium', modelId: 'claude-sonnet-5-5-medium' },
+      { id: 'high', label: 'High', modelId: 'claude-sonnet-5-5-high' },
+    ],
+  },
+];
+
+const ALL_FAMILIES = [...PLANNER_FAMILIES, ...EXECUTOR_FAMILIES];
+
+function splitModelId(modelId: string, families: FamilyDef[]): { prefix: string; effort: string } {
+  const id = String(modelId || '').trim().toLowerCase();
+  if (!id) return { prefix: '', effort: 'high' };
+  for (const fam of families) {
+    const hit = fam.efforts.find((e) => e.modelId === id);
+    if (hit) return { prefix: fam.prefix, effort: hit.id };
+  }
+  return { prefix: '', effort: 'high' };
+}
+
+function buildRoleModelId(prefix: string, effort: string, families: FamilyDef[]): string {
+  if (!prefix) return '';
+  const fam = families.find((f) => f.prefix === prefix);
+  if (!fam) return '';
+  return fam.efforts.find((e) => e.id === effort)?.modelId || fam.efforts[fam.efforts.length - 1].modelId;
+}
+
+function formatRoleSummary(modelId: string, families: FamilyDef[]): string {
+  if (!modelId) return '跟随默认';
+  for (const fam of families) {
+    const hit = fam.efforts.find((e) => e.modelId === modelId);
+    if (hit) return `${fam.label} (${hit.label})`;
+  }
+  return modelId;
+}
+
+export function SettingsModal({ state, agyStatus, bridge, onClose, onSaved, onToast }: SettingsModalProps) {
+  const [activeTab, setActiveTab] = useState<SettingsTab>('models');
+
+  const [repoPath, setRepoPath] = useState(state.repoPath);
+  const [desktopExportDir, setDesktopExportDir] = useState(state.desktopExportDir);
+  const [autoExportDesktop, setAutoExportDesktop] = useState(Boolean(state.autoExportDesktop));
+  const [autoRelay, setAutoRelay] = useState(state.autoRelay !== false);
+  const [directFileEdit, setDirectFileEdit] = useState(state.directFileEdit !== false);
+  const [quotaMode, setQuotaMode] = useState<'mode1' | 'mode2'>(state.quotaMode || 'mode1');
+
+  const [theme, setTheme] = useState<'light' | 'dark'>(state.theme || 'light');
+  const [editorFont, setEditorFont] = useState<'sans' | 'serif'>(state.editorFont || 'serif');
+  const [editorFontSize, setEditorFontSize] = useState(state.editorFontSize || 16);
+  const [editorLineHeight, setEditorLineHeight] = useState(state.editorLineHeight || 1.95);
+
+  const [agyPath, setAgyPath] = useState(state.agyPath || '');
+  const [agyModel, setAgyModel] = useState(state.agyModel || 'gemini-pro-orchestrator-neon');
+  const [agyEffort, setAgyEffort] = useState(state.agyEffort || '');
+
+  const initPlanner = splitModelId(state.orchestratorPlanner || '', PLANNER_FAMILIES);
+  const [plannerPrefix, setPlannerPrefix] = useState(initPlanner.prefix);
+  const [plannerEffort, setPlannerEffort] = useState(initPlanner.effort);
+
+  const initExecutor = splitModelId(state.orchestratorExecutor || '', EXECUTOR_FAMILIES);
+  const [executorPrefix, setExecutorPrefix] = useState(initExecutor.prefix);
+  const [executorEffort, setExecutorEffort] = useState(initExecutor.effort);
+
+  const [geminiMode, setGeminiMode] = useState<'agy_clean' | 'api' | 'web'>(state.geminiMode || 'agy_clean');
+  const [geminiAgyModel, setGeminiAgyModel] = useState(state.geminiAgyModel || 'gemini-4-neon-high');
+  const [geminiModel, setGeminiModel] = useState(state.geminiModel || 'gemini-2.5-pro');
+  const [geminiApiKey, setGeminiApiKey] = useState('');
+  const [clearKey, setClearKey] = useState(false);
+  const [webProxyMode, setWebProxyMode] = useState<'system' | 'custom'>(state.webProxyMode === 'custom' ? 'custom' : 'system');
+  const [webProxyUrl, setWebProxyUrl] = useState(state.webProxyUrl || 'http://127.0.0.1:7890');
+  const [netDiag, setNetDiag] = useState<GeminiNetDiag | null>(null);
+
+  const [sidebarPrefs, setSidebarPrefs] = useState<SidebarPrefs>(
+    JSON.parse(JSON.stringify(state.sidebarPrefs))
+  );
+  const [localAgy, setLocalAgy] = useState<AgyStatus | undefined>(agyStatus);
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    if (agyStatus) setLocalAgy(agyStatus);
+  }, [agyStatus]);
+
+  const isOrchestrator = /orchestrator/i.test(agyModel);
+  const plannerModelId = buildRoleModelId(plannerPrefix, plannerEffort, PLANNER_FAMILIES);
+  const executorModelId = buildRoleModelId(executorPrefix, executorEffort, EXECUTOR_FAMILIES);
+
+  const standaloneSplit = useMemo(() => splitModelId(agyModel, ALL_FAMILIES), [agyModel]);
+  const standaloneFam = useMemo(
+    () => ALL_FAMILIES.find((f) => f.prefix === standaloneSplit.prefix) || null,
+    [standaloneSplit.prefix]
+  );
+
+  const plannerFam = PLANNER_FAMILIES.find((f) => f.prefix === plannerPrefix) || null;
+  const executorFam = EXECUTOR_FAMILIES.find((f) => f.prefix === executorPrefix) || null;
+
+  const agyModelOptions = buildModelOptions(localAgy?.models, agyModel);
+  const geminiAgyModelOptions = buildModelOptions(localAgy?.models, geminiAgyModel);
+
+  const handleSave = async () => {
+    setSaving(true);
+    try {
+      const payload: Record<string, unknown> = {
+        repoPath: repoPath.trim(),
+        desktopExportDir: desktopExportDir.trim(),
+        autoExportDesktop,
+        autoRelay,
+        directFileEdit,
+        quotaMode,
+        theme,
+        editorFont,
+        editorFontSize,
+        editorLineHeight,
+        agyPath: agyPath.trim(),
+        agyModel,
+        agyEffort: isOrchestrator ? '' : agyEffort,
+        orchestratorPlanner: plannerModelId,
+        orchestratorExecutor: executorModelId,
+        geminiMode,
+        geminiAgyModel,
+        geminiModel: geminiModel.trim(),
+        webProxyMode,
+        webProxyUrl: webProxyUrl.trim() || 'http://127.0.0.1:7890',
+        sidebarPrefs,
+      };
+      if (clearKey) payload.geminiApiKey = '';
+      else if (geminiApiKey.trim()) payload.geminiApiKey = geminiApiKey.trim();
+
+      await studio.updateSettings(payload);
+      await studio.applyGeminiProxy({ mode: webProxyMode, proxyUrl: webProxyUrl.trim() || 'http://127.0.0.1:7890' }).catch(() => {});
+      onSaved();
+      onToast('设置已保存');
+      onClose();
+    } catch (err) {
+      onToast(`保存失败：${(err as Error).message}`);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div className="modal-backdrop" onClick={onClose}>
+      <div
+        className="modal"
+        style={{ width: 'min(780px, 100%)', height: 'min(640px, 88vh)' }}
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="modal-header">
+          <span>设置</span>
+          <button className="btn btn-ghost" onClick={onClose}><X size={16} /></button>
+        </div>
+
+        <div className="settings-shell">
+          <nav className="settings-nav">
+            <button
+              className={`settings-nav-btn ${activeTab === 'models' ? 'active' : ''}`}
+              onClick={() => setActiveTab('models')}
+            >
+              <Cpu size={14} /> <span>模型与交响乐团</span>
+            </button>
+            <button
+              className={`settings-nav-btn ${activeTab === 'appearance' ? 'active' : ''}`}
+              onClick={() => setActiveTab('appearance')}
+            >
+              <Palette size={14} /> <span>外观与排版</span>
+            </button>
+            {!IS_MCP && (
+              <button
+                className={`settings-nav-btn ${activeTab === 'network' ? 'active' : ''}`}
+                onClick={() => setActiveTab('network')}
+              >
+                <Globe size={14} /> <span>网络与桥接</span>
+              </button>
+            )}
+            <button
+              className={`settings-nav-btn ${activeTab === 'dirs' ? 'active' : ''}`}
+              onClick={() => setActiveTab('dirs')}
+            >
+              <FolderOpen size={14} /> <span>目录与同步</span>
+            </button>
+          </nav>
+
+          <div className="settings-content">
+            {activeTab === 'models' && (
+              <>
+                <div className="card">
+                  <div className="card-title">
+                    <span>反重力主模型（编辑 / 审查）</span>
+                    <span className={`badge ${localAgy?.installed ? 'badge-ok' : 'badge-warn'}`}>
+                      {localAgy?.installed ? `agy ${localAgy.version}` : '未检测到 agy'}
+                    </span>
+                  </div>
+
+                  <div style={{ marginBottom: 10 }}>
+                    <select className="select" value={agyModel} onChange={(e) => setAgyModel(e.target.value)}>
+                      {agyModelOptions.map((m) => (
+                        <option key={m.id} value={m.id}>{m.label}</option>
+                      ))}
+                    </select>
+                  </div>
+
+                  {!isOrchestrator && standaloneFam && (
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
+                      <span className="field-label" style={{ margin: 0 }}>当前模型思考强度</span>
+                      <div className="effort-pills">
+                        {standaloneFam.efforts.map((eff) => (
+                          <button
+                            key={eff.id}
+                            className={`effort-pill ${standaloneSplit.effort === eff.id ? 'active' : ''}`}
+                            onClick={() => {
+                              setAgyModel(eff.modelId);
+                              setAgyEffort('');
+                            }}
+                          >
+                            {eff.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {!isOrchestrator && !standaloneFam && (
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
+                      <span className="field-label" style={{ margin: 0 }}>思考强度（--effort）</span>
+                      <div className="effort-pills">
+                        {(['', 'low', 'medium', 'high', 'xhigh'] as const).map((eff) => (
+                          <button
+                            key={eff || 'default'}
+                            className={`effort-pill ${agyEffort === eff ? 'active' : ''}`}
+                            onClick={() => setAgyEffort(eff)}
+                          >
+                            {eff ? eff.toUpperCase() : '默认'}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                {/* Orchestrator Planner / Executor Card */}
+                <div className="card" style={{ borderColor: isOrchestrator ? 'var(--accent)' : 'var(--border)' }}>
+                  <div className="card-title">
+                    <span>交响乐团编排（Orchestrator）</span>
+                    <span className={`badge ${isOrchestrator ? 'badge-accent' : 'badge-muted'}`}>
+                      {isOrchestrator ? '当前生效' : '切换交响乐团后生效'}
+                    </span>
+                  </div>
+
+                  <div className="orch-role-row">
+                    <div className="orch-role-head">
+                      <span className="field-label" style={{ margin: 0 }}>规划器（Planner · 负责方案与审查）</span>
+                      <span className="orch-role-chip">{formatRoleSummary(plannerModelId, PLANNER_FAMILIES)}</span>
+                    </div>
+                    <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+                      <select
+                        className="select"
+                        style={{ flex: 1, minWidth: 160 }}
+                        value={plannerPrefix}
+                        onChange={(e) => setPlannerPrefix(e.target.value)}
+                      >
+                        <option value="">跟随默认规划器</option>
+                        {PLANNER_FAMILIES.map((f) => (
+                          <option key={f.prefix} value={f.prefix}>{f.label}</option>
+                        ))}
+                      </select>
+                      {plannerFam && (
+                        <div className="effort-pills">
+                          {plannerFam.efforts.map((eff) => (
+                            <button
+                              key={eff.id}
+                              className={`effort-pill ${plannerEffort === eff.id ? 'active' : ''}`}
+                              onClick={() => setPlannerEffort(eff.id)}
+                            >
+                              {eff.label}
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="orch-role-row" style={{ marginTop: 10 }}>
+                    <div className="orch-role-head">
+                      <span className="field-label" style={{ margin: 0 }}>执行器（Executor · 负责具体改稿与工具调用）</span>
+                      <span className="orch-role-chip">{formatRoleSummary(executorModelId, EXECUTOR_FAMILIES)}</span>
+                    </div>
+                    <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+                      <select
+                        className="select"
+                        style={{ flex: 1, minWidth: 160 }}
+                        value={executorPrefix}
+                        onChange={(e) => setExecutorPrefix(e.target.value)}
+                      >
+                        <option value="">跟随默认执行器</option>
+                        {EXECUTOR_FAMILIES.map((f) => (
+                          <option key={f.prefix} value={f.prefix}>{f.label}</option>
+                        ))}
+                      </select>
+                      {executorFam && (
+                        <div className="effort-pills">
+                          {executorFam.efforts.map((eff) => (
+                            <button
+                              key={eff.id}
+                              className={`effort-pill ${executorEffort === eff.id ? 'active' : ''}`}
+                              onClick={() => setExecutorEffort(eff.id)}
+                            >
+                              {eff.label}
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Quota & In-place Editing Policy */}
+                <div className="card">
+                  <div className="card-title">审校协作与省额度策略</div>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                    <label style={{ display: 'flex', alignItems: 'center', gap: 7, fontSize: 12.5, cursor: 'pointer', fontWeight: 500 }}>
+                      <input type="checkbox" checked={directFileEdit} onChange={(e) => setDirectFileEdit(e.target.checked)} />
+                      <span>反重力原地修改文件（推荐 · 省输出额度，编辑区实时显示修改）</span>
+                    </label>
+                    <label style={{ display: 'flex', alignItems: 'center', gap: 7, fontSize: 12, cursor: 'pointer' }}>
+                      <input type="checkbox" checked={autoRelay} onChange={(e) => setAutoRelay(e.target.checked)} />
+                      <span>开启自动接力（Prompt → Gemini 执笔 → 反重力审查 → 编辑区）</span>
+                    </label>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                      <span className="field-label" style={{ margin: 0, whiteSpace: 'nowrap' }}>默认额度档位</span>
+                      <select className="select" value={quotaMode} onChange={(e) => setQuotaMode(e.target.value as 'mode1' | 'mode2')}>
+                        <option value="mode1">模式一：反重力原地精修</option>
+                        <option value="mode2">模式二：省额度修改单 F 外包 Gemini</option>
+                      </select>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Gemini Writer Channel */}
+                <div className="card">
+                  <div className="card-title">Gemini 执笔通道</div>
+                  <div className="form-grid">
+                    <div>
+                      <label className="field-label">通道模式</label>
+                      <select
+                        className="select"
+                        value={geminiMode}
+                        onChange={(e) => setGeminiMode(e.target.value as 'agy_clean' | 'api' | 'web')}
+                      >
+                        <option value="agy_clean">独立干净 agy 会话（全自动·免API）</option>
+                        <option value="api">Gemini API Key（全自动·流式）</option>
+                        <option value="web">网页版 Gemini App（内嵌/宽屏连接）</option>
+                      </select>
+                    </div>
+                    {geminiMode === 'agy_clean' && (
+                      <div>
+                        <label className="field-label">干净会话模型</label>
+                        <select className="select" value={geminiAgyModel} onChange={(e) => setGeminiAgyModel(e.target.value)}>
+                          {geminiAgyModelOptions.map((m) => (
+                            <option key={m.id} value={m.id}>{m.label}</option>
+                          ))}
+                        </select>
+                      </div>
+                    )}
+                    {geminiMode === 'api' && (
+                      <>
+                        <div>
+                          <label className="field-label">API 模型</label>
+                          <input className="input" value={geminiModel} onChange={(e) => setGeminiModel(e.target.value)} />
+                        </div>
+                        <div>
+                          <label className="field-label">API Key {state.hasGeminiApiKey ? `（已存 ${state.geminiApiKeyMasked || ''}）` : ''}</label>
+                          <input className="input" type="password" placeholder="AIza...（留空保持不变）" value={geminiApiKey} onChange={(e) => setGeminiApiKey(e.target.value)} />
+                          {state.hasGeminiApiKey && (
+                            <label style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 11, marginTop: 4 }}>
+                              <input type="checkbox" checked={clearKey} onChange={(e) => setClearKey(e.target.checked)} />
+                              清除已保存 Key
+                            </label>
+                          )}
+                        </div>
+                      </>
+                    )}
+                  </div>
+                </div>
+
+                {/* agy CLI Path */}
+                <div className="card">
+                  <div className="card-title">agy CLI 路径与登录</div>
+                  <div style={{ display: 'flex', gap: 6 }}>
+                    <input className="input" placeholder="留空自动查找" value={agyPath} onChange={(e) => setAgyPath(e.target.value)} />
+                    {!IS_MCP && (
+                      <>
+                        <button
+                          className="btn btn-sm"
+                          onClick={async () => {
+                            const st = await studio.getAgyStatus();
+                            setLocalAgy(st);
+                            onToast(st.installed ? `agy ${st.version} 正常（${st.models.length} 个模型）` : st.error || '未找到 agy');
+                          }}
+                        >
+                          <RefreshCw size={12} /> 检测
+                        </button>
+                        <button className="btn btn-sm" onClick={() => studio.openAgyLogin()}>
+                          <Terminal size={12} /> 登录
+                        </button>
+                      </>
+                    )}
+                  </div>
+                </div>
+              </>
+            )}
+
+            {activeTab === 'appearance' && (
+              <>
+                <div className="card">
+                  <div className="card-title">界面与阅读排版</div>
+                  <div className="form-grid" style={{ marginBottom: 12 }}>
+                    <div>
+                      <label className="field-label">主题风格</label>
+                      <div className="effort-pills">
+                        <button className={`effort-pill ${theme === 'light' ? 'active' : ''}`} onClick={() => setTheme('light')}>浅色宣纸</button>
+                        <button className={`effort-pill ${theme === 'dark' ? 'active' : ''}`} onClick={() => setTheme('dark')}>深色墨夜</button>
+                      </div>
+                    </div>
+                    <div>
+                      <label className="field-label">正文字体</label>
+                      <div className="effort-pills">
+                        <button className={`effort-pill ${editorFont === 'serif' ? 'active' : ''}`} onClick={() => setEditorFont('serif')}>衬线宋体</button>
+                        <button className={`effort-pill ${editorFont === 'sans' ? 'active' : ''}`} onClick={() => setEditorFont('sans')}>现代黑体</button>
+                      </div>
+                    </div>
+                    <div>
+                      <label className="field-label">字号 ({editorFontSize}px)</label>
+                      <input type="range" min={12} max={24} value={editorFontSize} onChange={(e) => setEditorFontSize(Number(e.target.value))} style={{ width: '100%' }} />
+                    </div>
+                    <div>
+                      <label className="field-label">行距 ({editorLineHeight.toFixed(2)})</label>
+                      <input type="range" min={1.4} max={2.4} step={0.05} value={editorLineHeight} onChange={(e) => setEditorLineHeight(Number(e.target.value))} style={{ width: '100%' }} />
+                    </div>
+                  </div>
+                </div>
+
+                <div className="card">
+                  <div className="card-title">左侧「全书大纲与参考」显示项</div>
+                  <label style={{ display: 'flex', alignItems: 'center', gap: 6, cursor: 'pointer', fontWeight: 600, marginBottom: 8 }}>
+                    <input
+                      type="checkbox"
+                      checked={sidebarPrefs.showReferences}
+                      onChange={(e) => setSidebarPrefs({ ...sidebarPrefs, showReferences: e.target.checked })}
+                    />
+                    在左侧底部显示参考文档栏
+                  </label>
+                  {sidebarPrefs.showReferences && (
+                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 7, paddingLeft: 18 }}>
+                      {REF_ITEMS.map((item) => (
+                        <label key={item.key} style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, cursor: 'pointer' }}>
+                          <input
+                            type="checkbox"
+                            checked={Boolean(sidebarPrefs.refs[item.key])}
+                            onChange={(e) =>
+                              setSidebarPrefs({
+                                ...sidebarPrefs,
+                                refs: { ...sidebarPrefs.refs, [item.key]: e.target.checked },
+                              })
+                            }
+                          />
+                          {item.label}
+                        </label>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </>
+            )}
+
+            {activeTab === 'network' && !IS_MCP && (
+              <>
+                <div className="card">
+                  <div className="card-title">
+                    <span>内嵌 Gemini 网页网络与代理</span>
+                    <span className="badge badge-ok">标准 Chrome UA · 已禁 QUIC</span>
+                  </div>
+                  <div className="form-grid" style={{ marginBottom: 10 }}>
+                    <div>
+                      <label className="field-label">网页代理模式</label>
+                      <select className="select" value={webProxyMode} onChange={(e) => setWebProxyMode(e.target.value as 'system' | 'custom')}>
+                        <option value="system">系统 / 虚拟网卡 TUN（默认）</option>
+                        <option value="custom">手动本地 HTTP 代理（如 127.0.0.1:7890）</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="field-label">本地代理地址</label>
+                      <input
+                        className="input"
+                        disabled={webProxyMode !== 'custom'}
+                        value={webProxyUrl}
+                        onChange={(e) => setWebProxyUrl(e.target.value)}
+                        placeholder="http://127.0.0.1:7890"
+                      />
+                    </div>
+                  </div>
+                  <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                    <button
+                      className="btn btn-sm"
+                      onClick={async () => {
+                        const d = await studio.getGeminiNetDiag();
+                        setNetDiag(d);
+                        if (!d) onToast('请在桌面版中使用网络诊断');
+                      }}
+                    >
+                      查看网页失败请求
+                    </button>
+                    <button className="btn btn-sm" onClick={() => studio.openGeminiDevTools()}>
+                      打开网页调试台 (DevTools)
+                    </button>
+                  </div>
+                  {netDiag && (
+                    <div className="preview-box" style={{ fontSize: 11, fontFamily: 'var(--font-mono)' }}>
+                      <div style={{ color: 'var(--text-secondary)', marginBottom: 4 }}>
+                        代理：{netDiag.proxyMode === 'custom' ? netDiag.proxyUrl : '系统/TUN'}
+                      </div>
+                      {netDiag.recentErrors.length === 0 ? (
+                        <div style={{ color: 'var(--ok)' }}>暂无失败的 Google 请求记录。</div>
+                      ) : (
+                        netDiag.recentErrors.map((e, i) => (
+                          <div key={i} style={{ color: 'var(--danger)', wordBreak: 'break-all' }}>
+                            [{e.at}] {e.status} {e.method} {e.url}
+                          </div>
+                        ))
+                      )}
+                    </div>
+                  )}
+                </div>
+
+                {bridge && (
+                  <div className="card">
+                    <div className="card-title">外置浏览器桥接配对码</div>
+                    <div style={{ fontSize: 11.5, color: 'var(--text-secondary)', marginBottom: 8 }}>
+                      安装 <code>bridge/gemini-web-bridge.user.js</code> 后填入以下端口与 Token：
+                    </div>
+                    <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+                      <span className="badge badge-muted">端口：{bridge.port}</span>
+                      <code style={{ fontSize: 12, padding: '2px 7px', borderRadius: 4, background: 'var(--bg-canvas)', border: '1px solid var(--border)' }}>
+                        {bridge.token}
+                      </code>
+                      <button
+                        className="btn btn-sm"
+                        onClick={async () => {
+                          await studio.copyText(bridge.token);
+                          onToast('已复制配对 Token');
+                        }}
+                      >
+                        <ClipboardCopy size={11} /> 复制 Token
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </>
+            )}
+
+            {activeTab === 'dirs' && (
+              <div className="card">
+                <div className="card-title">目录与定稿同步</div>
+                <label className="field-label">novel-editorial-base 仓库目录</label>
+                <div style={{ display: 'flex', gap: 6, marginBottom: 12 }}>
+                  <input className="input" value={repoPath} onChange={(e) => setRepoPath(e.target.value)} />
+                  {!IS_MCP && (
+                    <button className="btn btn-sm" onClick={async () => { const d = await studio.pickDirectory(repoPath); if (d) setRepoPath(d); }}>
+                      <FolderOpen size={13} />
+                    </button>
+                  )}
+                </div>
+                <label className="field-label">桌面定稿同步目录</label>
+                <div style={{ display: 'flex', gap: 6, marginBottom: 12 }}>
+                  <input className="input" value={desktopExportDir} onChange={(e) => setDesktopExportDir(e.target.value)} />
+                  {!IS_MCP && (
+                    <button className="btn btn-sm" onClick={async () => { const d = await studio.pickDirectory(desktopExportDir); if (d) setDesktopExportDir(d); }}>
+                      <FolderOpen size={13} />
+                    </button>
+                  )}
+                </div>
+                <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, cursor: 'pointer' }}>
+                  <input type="checkbox" checked={autoExportDesktop} onChange={(e) => setAutoExportDesktop(e.target.checked)} />
+                  落入 Final 时同步导出到桌面目录（同名文件仍会二次确认）
+                </label>
+              </div>
+            )}
+          </div>
+        </div>
+
+        <div className="modal-footer">
+          <button className="btn" onClick={onClose}>取消</button>
+          <button className="btn btn-primary" onClick={handleSave} disabled={saving}>
+            {saving ? '保存中…' : '保存设置'}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}

@@ -1,0 +1,277 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <title>Gemini 网页历史连接窗口 · 墨枢小说编审</title>
+  <style>
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0; padding: 0; width: 100%; height: 100%;
+      display: flex; flex-direction: column; overflow: hidden;
+      background: #171614; color: #ece7de;
+      font-family: "HarmonyOS Sans SC", "Microsoft YaHei UI", system-ui, sans-serif;
+      font-size: 12px;
+    }
+    .bar {
+      height: 46px; flex-shrink: 0; display: flex; align-items: center; gap: 6px;
+      padding: 0 10px; background: #201e1b; border-bottom: 1px solid #34302b;
+    }
+    .url-box {
+      flex: 1; min-width: 120px; padding: 4px 8px; border-radius: 5px;
+      background: #171614; border: 1px solid #34302b; color: #b3aba0;
+      overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11.5px;
+    }
+    button {
+      border: 1px solid #48423b; background: #292723; color: #ece7de;
+      border-radius: 5px; padding: 4px 9px; font-size: 11.5px; cursor: pointer;
+      white-space: nowrap;
+    }
+    button:hover { background: #37342f; }
+    .btn-accent { background: #b84a32; border-color: #b84a32; color: #fff; font-weight: 600; }
+    .btn-accent:hover { background: #9e3d28; }
+    .btn-ok { background: #297a54; border-color: #297a54; color: #fff; font-weight: 600; }
+    .btn-ok:hover { background: #226646; }
+    .btn-info { background: #2d5f9a; border-color: #2d5f9a; color: #fff; }
+    webview { flex: 1; width: 100%; border: none; background: #fff; }
+    .hint {
+      padding: 4px 12px; background: #29231d; color: #e6a84c; font-size: 11px;
+      border-bottom: 1px solid #3e3429; flex-shrink: 0;
+    }
+    #toast {
+      position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%);
+      background: rgba(23, 22, 20, 0.94); color: #faf8f4; padding: 7px 14px;
+      border-radius: 999px; border: 1px solid #df6c4f; font-size: 12px;
+      display: none; z-index: 99; box-shadow: 0 8px 24px rgba(0,0,0,.4);
+    }
+  </style>
+</head>
+<body>
+  <div class="bar">
+    <button id="btn-back" title="后退">←</button>
+    <button id="btn-fwd" title="前进">→</button>
+    <button id="btn-reload" title="刷新">↻</button>
+    <button id="btn-new" title="新开干净对话（防 P6）">＋ 新干净页</button>
+    <div id="url-box" class="url-box">https://gemini.google.com/app</div>
+    <button id="btn-bind" class="btn-accent" title="把当前打开的 Gemini 历史对话绑定到主编辑器并切换过去">🔗 连接到主编辑器</button>
+    <button id="btn-sync" class="btn-info" title="抓取当前对话全部问答记录并同步到主编辑器对话框">📥 同步聊天记录</button>
+    <button id="btn-fill" title="把主编辑器待发 Prompt 填入当前对话框">① 填Prompt</button>
+    <button id="btn-push" class="btn-ok" title="抓取最新回复并转回反重力审查">② 抓回复转回</button>
+    <button id="btn-diag" title="网络诊断 / 切换代理 / 调试台">🔧 诊断</button>
+  </div>
+  <div id="diag-panel" style="display:none;padding:8px 12px;background:#201e1b;border-bottom:1px solid #3e3429;font-size:11.5px;">
+    <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px;">
+      <span>代理模式：</span>
+      <button id="btn-proxy-sys">系统/TUN</button>
+      <button id="btn-proxy-7890">本地 127.0.0.1:7890</button>
+      <button id="btn-devtools">打开调试台 (DevTools)</button>
+      <button id="btn-diag-refresh">刷新日志</button>
+      <button id="btn-diag-close" style="margin-left:auto;">收起</button>
+    </div>
+    <div id="diag-ua" style="color:#b3aba0;margin-bottom:4px;word-break:break-all;"></div>
+    <div id="diag-errors" style="max-height:140px;overflow-y:auto;background:#171614;border:1px solid #34302b;border-radius:4px;padding:6px;font-family:Consolas,monospace;font-size:11px;color:#e46c67;"></div>
+  </div>
+  <div class="hint">
+    提示：在左侧 Gemini 历史栏点开你要接续的旧对话 → 点右上角「🔗 连接到主编辑器」即可在主编辑器中无缝打开；点「📥 同步聊天记录」可把文字也留存一份本地记忆。
+  </div>
+  <webview id="gw" src="https://gemini.google.com/app" partition="persist:gemini-web" allowpopups></webview>
+  <div id="toast"></div>
+
+  <script>
+    const wv = document.getElementById('gw');
+    const urlBox = document.getElementById('url-box');
+    const toastEl = document.getElementById('toast');
+    let toastTimer = null;
+
+    function toast(msg, isErr) {
+      toastEl.textContent = msg;
+      toastEl.style.borderColor = isErr ? '#e46c67' : '#5db98a';
+      toastEl.style.display = 'block';
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => { toastEl.style.display = 'none'; }, 3000);
+    }
+
+    function refreshUrl() {
+      try {
+        const u = wv.getURL() || '';
+        const t = (wv.getTitle() || '').replace(/\s*[-–|]\s*Google Gemini.*$/i, '').trim();
+        urlBox.textContent = t ? `${t}  —  ${u}` : u;
+        urlBox.title = u;
+      } catch {}
+    }
+
+    wv.addEventListener('did-navigate', refreshUrl);
+    wv.addEventListener('did-navigate-in-page', refreshUrl);
+    wv.addEventListener('page-title-updated', refreshUrl);
+
+    if (window.geminiPickerAPI?.onNavigate) {
+      window.geminiPickerAPI.onNavigate((url) => {
+        if (url && /^https:\/\/gemini\.google\.com\//i.test(url)) {
+          wv.loadURL(url).catch(() => {});
+        }
+      });
+    }
+
+    document.getElementById('btn-back').onclick = () => { if (wv.canGoBack()) wv.goBack(); };
+    document.getElementById('btn-fwd').onclick = () => { if (wv.canGoForward()) wv.goForward(); };
+    document.getElementById('btn-reload').onclick = () => wv.reload();
+    document.getElementById('btn-new').onclick = () => wv.loadURL('https://gemini.google.com/app');
+
+    const CLEAN_EXTRACT_JS = `
+      function extractCleanText(el) {
+        if (!el) return '';
+        const clone = el.cloneNode(true);
+        clone.querySelectorAll('model-thoughts, .thoughts-container, .thinking-container, button, mat-icon, .response-footer, .actions-container, .toolbar, .citation-footnote, source-footnote').forEach(n => n.remove());
+        const blocks = clone.querySelectorAll('p, li, h1, h2, h3, h4, pre, blockquote');
+        if (blocks.length > 0) {
+          const out = [];
+          blocks.forEach(b => {
+            if (b.closest('pre') && b.tagName !== 'PRE') return;
+            const txt = (b.innerText || b.textContent || '').trim();
+            if (txt) out.push(txt);
+          });
+          if (out.length > 0) return out.join('\\n\\n');
+        }
+        return (clone.innerText || clone.textContent || '').trim();
+      }
+    `;
+
+    document.getElementById('btn-bind').onclick = async () => {
+      try {
+        const webUrl = wv.getURL();
+        const title = (wv.getTitle() || '').replace(/\s*[-–|]\s*Google Gemini.*$/i, '').trim();
+        const res = await window.geminiPickerAPI.bindCurrentUrl({ title, webUrl });
+        if (res?.ok) toast(`已连接到主编辑器：${res.dialog?.title || title}`);
+        else toast(res?.error || '连接失败', true);
+      } catch (e) {
+        toast(e.message || '连接失败', true);
+      }
+    };
+
+    document.getElementById('btn-sync').onclick = async () => {
+      try {
+        const webUrl = wv.getURL();
+        const title = (wv.getTitle() || '').replace(/\s*[-–|]\s*Google Gemini.*$/i, '').trim();
+        const messages = await wv.executeJavaScript(`(() => {
+          ${CLEAN_EXTRACT_JS}
+          const items = Array.from(document.querySelectorAll('user-query, model-response'));
+          const out = [];
+          for (const node of items) {
+            const tag = node.tagName.toLowerCase();
+            if (tag === 'user-query') {
+              const target = node.querySelector('.query-text, .user-query-bubble-with-background, p') || node;
+              const txt = extractCleanText(target);
+              if (txt) out.push({ role: 'user', text: txt });
+            } else {
+              const target = node.querySelector('.model-response-text, .markdown, message-content') || node;
+              const txt = extractCleanText(target);
+              if (txt) out.push({ role: 'assistant', text: txt });
+            }
+          }
+          return out;
+        })();`);
+        if (!Array.isArray(messages) || messages.length === 0) {
+          toast('未检测到对话消息，请先点开一条具体历史对话', true);
+          return;
+        }
+        const res = await window.geminiPickerAPI.syncHistory({ title, webUrl, messages });
+        if (res?.ok) toast(`已同步 ${res.syncedCount} 条聊天记录并绑定到主编辑器！`);
+        else toast(res?.error || '同步失败', true);
+      } catch (e) {
+        toast(e.message || '同步失败', true);
+      }
+    };
+
+    document.getElementById('btn-fill').onclick = async () => {
+      try {
+        const data = await window.geminiPickerAPI.getPendingPrompt();
+        if (!data?.prompt) {
+          toast('主编辑器暂无待发 Prompt', true);
+          return;
+        }
+        const escaped = JSON.stringify(data.prompt);
+        const ok = await wv.executeJavaScript(`(() => {
+          const text = ${escaped};
+          const el = document.querySelector('rich-textarea div[contenteditable="true"]')
+            || document.querySelector('.ql-editor[contenteditable="true"]')
+            || document.querySelector('div[contenteditable="true"][role="textbox"]')
+            || document.querySelector('textarea');
+          if (!el) return false;
+          el.focus();
+          if (el.tagName === 'TEXTAREA') {
+            el.value = text;
+            el.dispatchEvent(new Event('input', { bubbles: true }));
+          } else {
+            document.execCommand('selectAll', false, null);
+            document.execCommand('insertText', false, text);
+            el.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: text }));
+          }
+          return true;
+        })();`);
+        toast(ok ? '已填入 Prompt，检查后点击发送' : '未找到输入框', !ok);
+      } catch (e) {
+        toast(e.message || '填入失败', true);
+      }
+    };
+
+    document.getElementById('btn-push').onclick = async () => {
+      try {
+        const text = await wv.executeJavaScript(`(() => {
+          ${CLEAN_EXTRACT_JS}
+          const nodes = Array.from(document.querySelectorAll('model-response'));
+          const last = nodes[nodes.length - 1];
+          if (!last) return '';
+          const body = last.querySelector('.model-response-text, .markdown, message-content') || last;
+          return extractCleanText(body);
+        })();`);
+        if (!text) {
+          toast('未检测到 Gemini 最新回复', true);
+          return;
+        }
+        const res = await window.geminiPickerAPI.pushLatestReply({ text });
+        if (res?.ok) toast(`已回传 ${res.chars || text.length} 字到主编辑器并触发审查！`);
+        else toast(res?.error || '回传失败', true);
+      } catch (e) {
+        toast(e.message || '回传失败', true);
+      }
+    };
+
+    const diagPanel = document.getElementById('diag-panel');
+    const diagUa = document.getElementById('diag-ua');
+    const diagErrors = document.getElementById('diag-errors');
+
+    async function loadDiag() {
+      if (!window.geminiPickerAPI?.getGeminiNetDiag) return;
+      const d = await window.geminiPickerAPI.getGeminiNetDiag();
+      diagUa.textContent = `代理：${d.proxyMode === 'custom' ? d.proxyUrl : '系统 / TUN'} ｜ UA：${d.chromeUA}`;
+      if (!d.recentErrors || d.recentErrors.length === 0) {
+        diagErrors.style.color = '#5db98a';
+        diagErrors.textContent = '暂无失败的 Google 请求记录。';
+      } else {
+        diagErrors.style.color = '#e46c67';
+        diagErrors.innerHTML = d.recentErrors.map(e => `[${e.at}] ${e.status} ${e.method} ${e.url}`).join('<br/>');
+      }
+    }
+
+    document.getElementById('btn-diag').onclick = () => {
+      const open = diagPanel.style.display === 'none';
+      diagPanel.style.display = open ? 'block' : 'none';
+      if (open) loadDiag();
+    };
+    document.getElementById('btn-diag-close').onclick = () => { diagPanel.style.display = 'none'; };
+    document.getElementById('btn-diag-refresh').onclick = loadDiag;
+    document.getElementById('btn-devtools').onclick = () => window.geminiPickerAPI?.openGeminiDevTools?.();
+    document.getElementById('btn-proxy-sys').onclick = async () => {
+      await window.geminiPickerAPI?.applyGeminiProxy?.({ mode: 'system', proxyUrl: 'http://127.0.0.1:7890' });
+      toast('已切至系统 / TUN 模式，正在刷新…');
+      wv.reload();
+      loadDiag();
+    };
+    document.getElementById('btn-proxy-7890').onclick = async () => {
+      await window.geminiPickerAPI?.applyGeminiProxy?.({ mode: 'custom', proxyUrl: 'http://127.0.0.1:7890' });
+      toast('已切至本地代理 127.0.0.1:7890，正在刷新…');
+      wv.reload();
+      loadDiag();
+    };
+  </script>
+</body>
+</html>

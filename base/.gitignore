@@ -1,0 +1,28 @@
+# Python cache & test artifacts
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+*.tmp
+*.bak
+
+# Private drafts/finals & local book overrides (never commit manuscripts to a public fork)
+books/*/drafts/*
+!books/*/drafts/.gitkeep
+books/*/finals/*
+!books/*/finals/.gitkeep
+books/*/*.local.*
+
+# OS / Editor noise
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# Secrets & environment files
+.env
+.env.*
+*secret*
+*token*
+*.key
+*.pem
