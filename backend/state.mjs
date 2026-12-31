@@ -110,6 +110,8 @@ export function createDefaultState() {
     webProxyMode: 'system', // system | custom
     webProxyUrl: 'http://127.0.0.1:7890',
     autoRelay: true,
+    syncEditorContext: true,
+    defaultCleanChat: false,
     autoExportDesktop: false,
     sidebarPrefs: {
       showReferences: true,
@@ -160,6 +162,8 @@ function readRawState() {
       autoHandoffOnQuota: parsed.autoHandoffOnQuota !== false,
       quotaFallbackTarget: ['gemini_web', 'deepseek'].includes(parsed.quotaFallbackTarget) ? parsed.quotaFallbackTarget : def.quotaFallbackTarget,
       localPromptAssembly: Boolean(parsed.localPromptAssembly),
+      syncEditorContext: parsed.syncEditorContext !== false,
+      defaultCleanChat: Boolean(parsed.defaultCleanChat),
       sidebarPrefs: {
         showReferences: parsed.sidebarPrefs?.showReferences ?? def.sidebarPrefs.showReferences,
         refs: {
@@ -477,6 +481,8 @@ export function sanitizeStateForPublic(state) {
     webProxyUrl: state.webProxyUrl || 'http://127.0.0.1:7890',
     hasGeminiApiKey: Boolean(state.geminiApiKey && state.geminiApiKey.trim().length > 0),
     autoRelay: state.autoRelay !== false,
+    syncEditorContext: state.syncEditorContext !== false,
+    defaultCleanChat: Boolean(state.defaultCleanChat),
     autoExportDesktop: Boolean(state.autoExportDesktop),
     sidebarPrefs: state.sidebarPrefs || DEFAULT_SIDEBAR_PREFS,
     chapterLinks: state.chapterLinks || {},

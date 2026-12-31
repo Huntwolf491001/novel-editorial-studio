@@ -1525,6 +1525,8 @@ export function createStudioHttpServer({
             if (body.webProxyMode === 'system' || body.webProxyMode === 'custom') s.webProxyMode = body.webProxyMode;
             if (typeof body.webProxyUrl === 'string') s.webProxyUrl = body.webProxyUrl.trim();
             if (typeof body.autoRelay === 'boolean') s.autoRelay = body.autoRelay;
+            if (typeof body.syncEditorContext === 'boolean') s.syncEditorContext = body.syncEditorContext;
+            if (typeof body.defaultCleanChat === 'boolean') s.defaultCleanChat = body.defaultCleanChat;
             if (typeof body.autoExportDesktop === 'boolean') s.autoExportDesktop = body.autoExportDesktop;
             if (body.sidebarPrefs) {
               s.sidebarPrefs = {

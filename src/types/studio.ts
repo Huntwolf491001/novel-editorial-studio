@@ -436,6 +436,8 @@ export interface StudioState {
   hasGeminiApiKey: boolean;
   geminiApiKeyMasked?: string;
   autoRelay: boolean;
+  syncEditorContext?: boolean;
+  defaultCleanChat?: boolean;
   autoExportDesktop: boolean;
   sidebarPrefs: SidebarPrefs;
   chapterLinks: Record<string, Record<string, string>>;

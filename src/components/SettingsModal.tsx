@@ -158,6 +158,8 @@ export function SettingsModal({ state, agyStatus, bridge, onClose, onSaved, onTo
   const [autoHandoffOnQuota, setAutoHandoffOnQuota] = useState(state.autoHandoffOnQuota !== false);
   const [quotaFallbackTarget, setQuotaFallbackTarget] = useState<'gemini_web' | 'deepseek'>(state.quotaFallbackTarget === 'deepseek' ? 'deepseek' : 'gemini_web');
   const [localPromptAssembly, setLocalPromptAssembly] = useState(Boolean(state.localPromptAssembly));
+  const [syncEditorContext, setSyncEditorContext] = useState(state.syncEditorContext !== false);
+  const [defaultCleanChat, setDefaultCleanChat] = useState(Boolean(state.defaultCleanChat));
   const [testingDeepseek, setTestingDeepseek] = useState(false);
 
   const [theme, setTheme] = useState<'light' | 'dark'>(state.theme || 'light');
@@ -237,6 +239,8 @@ export function SettingsModal({ state, agyStatus, bridge, onClose, onSaved, onTo
         autoHandoffOnQuota,
         quotaFallbackTarget: 'gemini_web',
         localPromptAssembly,
+        syncEditorContext,
+        defaultCleanChat,
         theme,
         accentPreset,
         accentCustomHex,
@@ -537,14 +541,14 @@ export function SettingsModal({ state, agyStatus, bridge, onClose, onSaved, onTo
                     <label className="field-label">Base URL（兼容任意 OpenAI 格式接口）</label>
                     <input className="input" value={deepseekBaseUrl} onChange={(e) => setDeepseekBaseUrl(e.target.value)} />
                   </div>
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                    <label style={{ display: 'flex', alignItems: 'center', gap: 7, fontSize: 12, cursor: 'pointer' }}>
-                      <input type="checkbox" checked={autoHandoffOnQuota} onChange={(e) => setAutoHandoffOnQuota(e.target.checked)} />
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 9 }}>
+                    <label className="setting-toggle-row">
                       <span>反重力额度耗尽时自动调用 DeepSeek 总结并无缝接管</span>
+                      <input type="checkbox" checked={autoHandoffOnQuota} onChange={(e) => setAutoHandoffOnQuota(e.target.checked)} />
                     </label>
-                    <label style={{ display: 'flex', alignItems: 'center', gap: 7, fontSize: 12, cursor: 'pointer' }}>
-                      <input type="checkbox" checked={localPromptAssembly} onChange={(e) => setLocalPromptAssembly(e.target.checked)} />
+                    <label className="setting-toggle-row">
                       <span>默认使用本地五胶囊直装 Prompt（0 额度，省反重力配额）</span>
+                      <input type="checkbox" checked={localPromptAssembly} onChange={(e) => setLocalPromptAssembly(e.target.checked)} />
                     </label>
                   </div>
                 </div>
@@ -552,14 +556,22 @@ export function SettingsModal({ state, agyStatus, bridge, onClose, onSaved, onTo
                 {/* Quota & In-place Editing Policy */}
                 <div className="card">
                   <div className="card-title">审校协作与省额度策略</div>
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                    <label style={{ display: 'flex', alignItems: 'center', gap: 7, fontSize: 12.5, cursor: 'pointer', fontWeight: 500 }}>
-                      <input type="checkbox" checked={directFileEdit} onChange={(e) => setDirectFileEdit(e.target.checked)} />
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                    <label className="setting-toggle-row">
                       <span>反重力原地修改文件（推荐 · 省输出额度，编辑区实时显示修改）</span>
+                      <input type="checkbox" checked={directFileEdit} onChange={(e) => setDirectFileEdit(e.target.checked)} />
                     </label>
-                    <label style={{ display: 'flex', alignItems: 'center', gap: 7, fontSize: 12, cursor: 'pointer' }}>
-                      <input type="checkbox" checked={autoRelay} onChange={(e) => setAutoRelay(e.target.checked)} />
+                    <label className="setting-toggle-row">
                       <span>开启自动接力（Prompt → Gemini 执笔 → 反重力审查 → 编辑区）</span>
+                      <input type="checkbox" checked={autoRelay} onChange={(e) => setAutoRelay(e.target.checked)} />
+                    </label>
+                    <label className="setting-toggle-row">
+                      <span>实时感知当前编辑区内容与修改 Diff</span>
+                      <input type="checkbox" checked={syncEditorContext} onChange={(e) => setSyncEditorContext(e.target.checked)} />
+                    </label>
+                    <label className="setting-toggle-row">
+                      <span>起草时默认新开干净对话（防 P6 粉色大象污染）</span>
+                      <input type="checkbox" checked={defaultCleanChat} onChange={(e) => setDefaultCleanChat(e.target.checked)} />
                     </label>
                     <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
                       <span className="field-label" style={{ margin: 0, whiteSpace: 'nowrap' }}>默认额度档位</span>

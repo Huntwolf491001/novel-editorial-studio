@@ -5,7 +5,6 @@ import {
   ChevronDown,
   ChevronUp,
   ExternalLink,
-  Eye,
   FolderInput,
   Globe,
   Library,
@@ -81,6 +80,7 @@ interface RightAiDockProps {
   onClearPendingEditorWebFill?: () => void;
   geminiMode: 'agy_clean' | 'api' | 'web';
   autoRelay: boolean;
+  defaultCleanChat?: boolean;
   quotaMode: 'mode1' | 'mode2';
   quickPrompts: QuickPromptItem[];
   promptContext?: PromptContextData | null;
@@ -148,6 +148,7 @@ export const RightAiDock = forwardRef<RightAiDockHandle, RightAiDockProps>(funct
     onClearPendingEditorWebFill,
     geminiMode,
     autoRelay,
+    defaultCleanChat = false,
     quotaMode,
     quickPrompts,
     promptContext,
@@ -183,7 +184,6 @@ export const RightAiDock = forwardRef<RightAiDockHandle, RightAiDockProps>(funct
 ) {
   const [tab, setTab] = useState<'antigravity' | 'gemini'>('antigravity');
   const [input, setInput] = useState('');
-  const [cleanChat, setCleanChat] = useState(false);
   const [showCapsule, setShowCapsule] = useState(false);
   const [templateMode, setTemplateMode] = useState('auto');
   const [localQuota, setLocalQuota] = useState<'mode1' | 'mode2'>(quotaMode);
@@ -668,7 +668,7 @@ export const RightAiDock = forwardRef<RightAiDockHandle, RightAiDockProps>(funct
     if (!trimmed) return;
     onStartRelay({
       userRequest: trimmed,
-      cleanChat,
+      cleanChat: Boolean(defaultCleanChat),
       templateMode,
       quotaMode: localQuota,
       selectedCharacterIds: selectedCharIds,
@@ -763,9 +763,9 @@ export const RightAiDock = forwardRef<RightAiDockHandle, RightAiDockProps>(funct
             <span title={relayStatus.message}>{relayStatus.message || '就绪'}</span>
           </span>
           <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
-            <label style={{ display: 'flex', alignItems: 'center', gap: 3, cursor: 'pointer', fontSize: 11 }}>
-              <input type="checkbox" checked={autoRelay} onChange={onToggleAutoRelay} />
-              自动接力
+            <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, cursor: 'pointer', fontSize: 11, color: 'var(--text-secondary)' }}>
+              <span>自动接力</span>
+              <input type="checkbox" className="switch-sm" checked={autoRelay} onChange={onToggleAutoRelay} />
             </label>
             {relayStatus.running && (
               <button
@@ -1321,46 +1321,6 @@ export const RightAiDock = forwardRef<RightAiDockHandle, RightAiDockProps>(funct
             </button>
           </div>
         )}
-        {tab === 'antigravity' && liveEditorSummary.relPath && (
-          <div
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              gap: 6,
-              padding: '3px 7px',
-              borderRadius: 5,
-              background: liveEditorSummary.changedCount > 0 ? 'var(--warn-soft)' : 'var(--bg-canvas)',
-              border: '1px solid var(--border)',
-              fontSize: 11,
-            }}
-          >
-            <label style={{ display: 'flex', alignItems: 'center', gap: 4, minWidth: 0, cursor: 'pointer', flex: 1 }}>
-              <input type="checkbox" checked={syncEditorContext} onChange={onToggleSyncEditorContext} />
-              <Eye size={11} color="var(--text-muted)" />
-              <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={liveEditorSummary.relPath}>
-                实时感知：{liveEditorSummary.relPath.split('/').pop()}
-              </span>
-              {liveEditorSummary.changedCount > 0 && (
-                <span className="badge badge-warn" style={{ padding: '0 5px', fontSize: 10 }}>
-                  已改 {liveEditorSummary.changedCount} 处
-                </span>
-              )}
-            </label>
-            {liveEditorSummary.changedCount > 0 && (
-              <button
-                className="btn btn-sm"
-                style={{ padding: '1px 6px', fontSize: 10.5 }}
-                disabled={analyzingImpact || relayStatus.running}
-                onClick={onAnalyzeEditImpact}
-                title="让反重力对比本次修改，自动排查对大纲记忆与后续章节的影响"
-              >
-                {analyzingImpact ? '排查中…' : '联动排查影响'}
-              </button>
-            )}
-          </div>
-        )}
-
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 4 }}>
           <button className="md-mini-btn" onClick={() => setShowCapsule((v) => !v)}>
             {showCapsule ? <ChevronDown size={11} /> : <ChevronUp size={11} />}
@@ -1381,10 +1341,6 @@ export const RightAiDock = forwardRef<RightAiDockHandle, RightAiDockProps>(funct
                 </span>
               </button>
             )}
-            <label style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 11, color: 'var(--text-muted)', cursor: 'pointer' }}>
-              <input type="checkbox" checked={cleanChat} onChange={(e) => setCleanChat(e.target.checked)} />
-              新开干净对话(防P6)
-            </label>
           </div>
         </div>
 

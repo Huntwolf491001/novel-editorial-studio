@@ -316,6 +316,9 @@ export default function App() {
           setRightWidth(data.state.layoutPrefs.rightWidth || 430);
         }
         if (data.relayStatus) setRelayStatus(data.relayStatus);
+        if (typeof data.state.syncEditorContext === 'boolean') {
+          setSyncEditorContext(data.state.syncEditorContext);
+        }
         applyTheme(data.state.theme || 'light', {
           accentPreset: data.state.accentPreset,
           accentCustomHex: data.state.accentCustomHex,
@@ -1445,6 +1448,7 @@ export default function App() {
           onClearPendingEditorWebFill={() => setPendingEditorWebFill(null)}
           geminiMode={boot.state.geminiMode || 'agy_clean'}
           autoRelay={boot.state.autoRelay !== false}
+          defaultCleanChat={Boolean(boot.state.defaultCleanChat)}
           quotaMode={boot.state.quotaMode || 'mode1'}
           quickPrompts={boot.state.quickPrompts || []}
           promptContext={boot.promptContext}
