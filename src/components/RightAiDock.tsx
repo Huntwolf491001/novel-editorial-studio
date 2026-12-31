@@ -25,6 +25,7 @@ import type {
   AgyUsageData,
   BookDialogs,
   DialogItem,
+  EditorEngine,
   LearningSummary,
   PromptContextData,
   QuickPromptItem,
@@ -45,8 +46,10 @@ import { MarkdownMessage } from './MarkdownMessage';
 export interface RightAiDockHandle {
   scanWebHistory: () => Promise<WebHistoryLinkItem[]>;
   syncCurrentWebChat: () => Promise<{ syncedCount: number; title?: string }>;
+  extractEditorWebTranscript: () => Promise<{ role: 'user' | 'assistant'; text: string }[]>;
   fillWebPrompt: (prompt: string, autoSend?: boolean) => Promise<boolean>;
   navigateWeb: (url: string) => void;
+  navigateEditorWeb: (url: string) => void;
 }
 
 interface RightAiDockProps {
@@ -66,6 +69,15 @@ interface RightAiDockProps {
   agyModel: string;
   orchestratorSummary?: string;
   onChangeAgyModel: (model: string) => void;
+  editorEngine?: EditorEngine;
+  deepseekModel?: string;
+  hasDeepseekApiKey?: boolean;
+  onChangeEditorEngine?: (engine: EditorEngine) => void;
+  onChangeDeepseekModel?: (model: string) => void;
+  onOpenHandoff?: (defaultTarget?: EditorEngine) => void;
+  onResumeEditorWeb?: (text: string) => void;
+  pendingEditorWebFill?: { prompt: string; autoSend?: boolean; openFreshChat?: boolean; kind?: string; at: number } | null;
+  onClearPendingEditorWebFill?: () => void;
   geminiMode: 'agy_clean' | 'api' | 'web';
   autoRelay: boolean;
   quotaMode: 'mode1' | 'mode2';
@@ -124,6 +136,15 @@ export const RightAiDock = forwardRef<RightAiDockHandle, RightAiDockProps>(funct
     agyModel,
     orchestratorSummary,
     onChangeAgyModel,
+    editorEngine = 'antigravity',
+    deepseekModel = 'deepseek-chat',
+    hasDeepseekApiKey = false,
+    onChangeEditorEngine,
+    onChangeDeepseekModel,
+    onOpenHandoff,
+    onResumeEditorWeb,
+    pendingEditorWebFill,
+    onClearPendingEditorWebFill,
     geminiMode,
     autoRelay,
     quotaMode,
@@ -173,14 +194,89 @@ export const RightAiDock = forwardRef<RightAiDockHandle, RightAiDockProps>(funct
   const [refreshingQuota, setRefreshingQuota] = useState(false);
   const [webComposerOpen, setWebComposerOpen] = useState(false);
   const [showWebMoreMenu, setShowWebMoreMenu] = useState(false);
+  const [editorWebviewUrl, setEditorWebviewUrl] = useState('https://gemini.google.com/app');
+  const [editorWebviewEverMounted, setEditorWebviewEverMounted] = useState(editorEngine === 'gemini_web');
+  const [editorAutoWatch, setEditorAutoWatch] = useState<'idle' | 'watching'>('idle');
+  const [showEditorWebMoreMenu, setShowEditorWebMoreMenu] = useState(false);
   const quotaWrapRef = useRef<HTMLDivElement | null>(null);
   const webMoreWrapRef = useRef<HTMLDivElement | null>(null);
+  const editorWebMoreWrapRef = useRef<HTMLDivElement | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const webviewRef = useRef<any>(null);
+  const editorWebviewRef = useRef<any>(null);
   const initialWebUrlRef = useRef<string>('https://gemini.google.com/app');
+  const initialEditorWebUrlRef = useRef<string>('https://gemini.google.com/app');
   const lastNavigatedDialogIdRef = useRef<string>('');
   const lastAutoFilledRef = useRef<string>('');
+  const lastEditorAutoFilledRef = useRef<string>('');
   const webWatchTimerRef = useRef<number | null>(null);
+  const editorWatchTimerRef = useRef<number | null>(null);
+
+  const stopEditorWebCompletionWatch = () => {
+    if (editorWatchTimerRef.current !== null) {
+      window.clearInterval(editorWatchTimerRef.current);
+      editorWatchTimerRef.current = null;
+    }
+    setEditorAutoWatch('idle');
+  };
+
+  useEffect(() => () => stopEditorWebCompletionWatch(), []);
+
+  useEffect(() => {
+    if (editorEngine === 'gemini_web') setEditorWebviewEverMounted(true);
+  }, [editorEngine]);
+
+  useEffect(() => {
+    if (!showEditorWebMoreMenu) return;
+    const onDocDown = (e: MouseEvent) => {
+      if (editorWebMoreWrapRef.current && !editorWebMoreWrapRef.current.contains(e.target as Node)) {
+        setShowEditorWebMoreMenu(false);
+      }
+    };
+    window.addEventListener('mousedown', onDocDown);
+    return () => window.removeEventListener('mousedown', onDocDown);
+  }, [showEditorWebMoreMenu]);
+
+  const startEditorWebCompletionWatch = (baselineCount: number, baselineText: string) => {
+    stopEditorWebCompletionWatch();
+    if (!editorWebviewRef.current?.executeJavaScript) return;
+    setEditorAutoWatch('watching');
+    let ticks = 0;
+    let lastSeen = '';
+    let stableTicks = 0;
+    let sawNewReply = false;
+
+    editorWatchTimerRef.current = window.setInterval(async () => {
+      ticks++;
+      if (ticks > 200) {
+        stopEditorWebCompletionWatch();
+        onToast('监听 Gemini 编审网页回复超时，可点「② 抓回」手动回传');
+        return;
+      }
+      if (!editorWebviewRef.current?.executeJavaScript) {
+        stopEditorWebCompletionWatch();
+        return;
+      }
+      const state = await editorWebviewRef.current
+        .executeJavaScript(buildInspectWebGenerationScript())
+        .catch(() => null);
+      if (!state) return;
+      const text = String(state.latestText || '').trim();
+      if (state.responseCount > baselineCount || (text.length > 0 && text !== baselineText)) sawNewReply = true;
+      if (!sawNewReply || !text) return;
+      if (text === lastSeen && !state.isGenerating && text.length >= 4) {
+        stableTicks++;
+      } else {
+        lastSeen = text;
+        stableTicks = 0;
+      }
+      if ((state.hasDoneActions && stableTicks >= 2) || stableTicks >= 3) {
+        stopEditorWebCompletionWatch();
+        onToast('Gemini 编审网页已回复完毕，正在自动合入补丁/结论…');
+        onResumeEditorWeb?.(text);
+      }
+    }, 1500);
+  };
 
   const stopWebCompletionWatch = () => {
     if (webWatchTimerRef.current !== null) {
@@ -291,7 +387,8 @@ export const RightAiDock = forwardRef<RightAiDockHandle, RightAiDockProps>(funct
     } else if (
       relayStatus.stage === 'antigravity_prompting' ||
       relayStatus.stage === 'antigravity_auditing' ||
-      relayStatus.stage === 'antigravity_verifying'
+      relayStatus.stage === 'antigravity_verifying' ||
+      relayStatus.stage === 'waiting_editor_web'
     ) {
       setTab('antigravity');
     }
@@ -374,10 +471,21 @@ export const RightAiDock = forwardRef<RightAiDockHandle, RightAiDockProps>(funct
       return { syncedCount: res.syncedCount, title: res.dialog.title };
     },
     fillWebPrompt: async (prompt: string, autoSend?: boolean) => (await fillPromptInWebview(prompt, autoSend)).ok,
+    extractEditorWebTranscript: async () => {
+      if (!editorWebviewRef.current?.executeJavaScript) return [];
+      const messages = await editorWebviewRef.current.executeJavaScript(buildExtractFullTranscriptScript()).catch(() => []);
+      return Array.isArray(messages) ? messages : [];
+    },
     navigateWeb: (url: string) => {
       setWebviewUrl(url);
       if (webviewRef.current?.loadURL) {
         webviewRef.current.loadURL(url).catch(() => {});
+      }
+    },
+    navigateEditorWeb: (url: string) => {
+      setEditorWebviewUrl(url);
+      if (editorWebviewRef.current?.loadURL) {
+        editorWebviewRef.current.loadURL(url).catch(() => {});
       }
     },
   }));
@@ -417,6 +525,87 @@ export const RightAiDock = forwardRef<RightAiDockHandle, RightAiDockProps>(funct
 
   const isElectron = Boolean(window.electronAPI?.isElectron);
   const showWebview = tab === 'gemini' && geminiMode === 'web';
+  const showEditorWebview = tab === 'antigravity' && editorEngine === 'gemini_web';
+  const anyWebviewActive = showWebview || showEditorWebview;
+
+  // Handle incoming SSE editor-web-fill events (auto-open fresh chat if needed -> fill -> send -> watch -> resume)
+  useEffect(() => {
+    if (!pendingEditorWebFill?.prompt) return;
+    setTab('antigravity');
+    setEditorWebviewEverMounted(true);
+    const key = `${pendingEditorWebFill.at}_${pendingEditorWebFill.prompt.length}`;
+    if (lastEditorAutoFilledRef.current !== key) {
+      lastEditorAutoFilledRef.current = key;
+      const shouldAutoSend = Boolean(pendingEditorWebFill.autoSend);
+      const shouldOpenFresh = Boolean(pendingEditorWebFill.openFreshChat);
+      const runFill = async () => {
+        if (shouldOpenFresh && editorWebviewRef.current?.loadURL) {
+          setEditorWebviewUrl('https://gemini.google.com/app');
+          await editorWebviewRef.current.loadURL('https://gemini.google.com/app').catch(() => {});
+          await new Promise((r) => setTimeout(r, 1200));
+        }
+        const snap = editorWebviewRef.current?.executeJavaScript
+          ? await editorWebviewRef.current.executeJavaScript(buildInspectWebGenerationScript()).catch(() => null)
+          : null;
+        const baseCount = Number(snap?.responseCount || 0);
+        const baseText = String(snap?.latestText || '').trim();
+        let filled = false;
+        let sent = false;
+        if (editorWebviewRef.current?.executeJavaScript) {
+          const res = await editorWebviewRef.current
+            .executeJavaScript(buildFillPromptScript(pendingEditorWebFill.prompt, shouldAutoSend))
+            .catch(() => null);
+          filled = Boolean(res?.ok);
+          sent = Boolean(res?.sent);
+        }
+        if (sent && autoRelay) {
+          onToast('已自动发往 Gemini 编审网页，回复完成后自动合入补丁！');
+          startEditorWebCompletionWatch(baseCount, baseText);
+        } else if (filled && shouldAutoSend) {
+          onToast('已填入编审网页，请点击发送（发后会自动抓回补丁）');
+          startEditorWebCompletionWatch(baseCount, baseText);
+        } else if (filled) {
+          onToast('已填入 Gemini 编审网页，检查后点击发送');
+        } else {
+          await studio.copyText(pendingEditorWebFill.prompt);
+          onToast('编审网页输入框未就绪，内容已复制到剪贴板');
+        }
+      };
+      setTimeout(runFill, 450);
+    }
+    onClearPendingEditorWebFill?.();
+  }, [pendingEditorWebFill, autoRelay]);
+
+  const fillEditorWebviewPromptBtn = async () => {
+    const prompt = relayStatus.pendingEditorPrompt || msgs.slice().reverse().find((m) => m.role === 'user')?.text || '';
+    if (!prompt) {
+      onToast('当前没有可填入编审网页的指令');
+      return;
+    }
+    if (editorWebviewRef.current?.executeJavaScript) {
+      const res = await editorWebviewRef.current.executeJavaScript(buildFillPromptScript(prompt, false)).catch(() => null);
+      if (res?.ok) {
+        onToast('已填入 Gemini 编审网页输入框，检查后点击发送');
+        return;
+      }
+    }
+    await studio.copyText(prompt);
+    onToast('未找到输入框，已复制到剪贴板');
+  };
+
+  const grabEditorWebviewReplyAndResume = async () => {
+    if (!editorWebviewRef.current?.executeJavaScript) {
+      onToast('编审网页尚未就绪');
+      return;
+    }
+    const text = await editorWebviewRef.current.executeJavaScript(buildExtractLatestReplyScript()).catch(() => '');
+    if (!text) {
+      onToast('未检测到 Gemini 编审网页最新回复');
+      return;
+    }
+    onResumeEditorWeb?.(text);
+    onToast('已抓回编审网页回复，正在处理…');
+  };
 
   const handleSelectDialog = async (dialogId: string) => {
     try {
@@ -565,13 +754,27 @@ export const RightAiDock = forwardRef<RightAiDockHandle, RightAiDockProps>(funct
       {/* Two AI Tabs */}
       <div className="ai-tabs">
         <button className={`ai-tab ${tab === 'antigravity' ? 'active' : ''}`} onClick={() => setTab('antigravity')}>
-          <span className={`dot ${agyStatus?.installed || IS_MCP ? 'dot-ok' : 'dot-warn'}`} />
+          <span
+            className={`dot ${
+              editorEngine === 'deepseek'
+                ? hasDeepseekApiKey ? 'dot-ok' : 'dot-warn'
+                : editorEngine === 'gemini_web'
+                ? 'dot-ok'
+                : agyStatus?.installed || IS_MCP ? 'dot-ok' : 'dot-warn'
+            }`}
+          />
           <Bot size={13} />
-          <span>反重力（编辑）</span>
+          <span>
+            {editorEngine === 'deepseek'
+              ? 'DeepSeek (编审)'
+              : editorEngine === 'gemini_web'
+              ? 'Gemini 网页 (编审)'
+              : '反重力 (编审)'}
+          </span>
         </button>
         <button className={`ai-tab ${tab === 'gemini' ? 'active' : ''}`} onClick={() => setTab('gemini')}>
           <Sparkles size={13} />
-          <span>Gemini（执笔）</span>
+          <span>Gemini (执笔)</span>
         </button>
       </div>
 
@@ -621,13 +824,123 @@ export const RightAiDock = forwardRef<RightAiDockHandle, RightAiDockProps>(funct
       {/* Mode / Model Subbar */}
       <div className="ai-subbar">
         {tab === 'antigravity' ? (
+          <div style={{ display: 'flex', alignItems: 'center', gap: 4, width: '100%', flexWrap: 'nowrap', minWidth: 0 }}>
+            {!IS_MCP && (
+              <select
+                className="select"
+                style={{ width: 72, flexShrink: 0, fontSize: 11, padding: '2px 3px', height: 24 }}
+                value={editorEngine}
+                onChange={(e) => onChangeEditorEngine?.(e.target.value as EditorEngine)}
+                title="切换编审引擎（反重力 / DeepSeek API / Gemini 网页编审窗）"
+              >
+                <option value="antigravity">反重力</option>
+                <option value="deepseek">DeepSeek</option>
+                <option value="gemini_web">网页编审</option>
+              </select>
+            )}
+            {editorEngine === 'deepseek' ? (
+              <>
+                <select
+                  className="select"
+                  style={{ flex: 1, minWidth: 0, padding: '2px 5px', fontSize: 11, height: 24 }}
+                  value={deepseekModel}
+                  onChange={(e) => onChangeDeepseekModel?.(e.target.value)}
+                >
+                  <option value="deepseek-chat">deepseek-chat</option>
+                  <option value="deepseek-reasoner">deepseek-reasoner</option>
+                </select>
+                <button
+                  className="btn btn-sm"
+                  style={{ padding: '2px 6px', fontSize: 11, flexShrink: 0 }}
+                  onClick={() => onOpenHandoff?.('antigravity')}
+                  title="生成总结并无缝交接至其他编审引擎"
+                >
+                  接棒
+                </button>
+                <button
+                  className="btn btn-ghost btn-sm"
+                  style={{ padding: '2px 4px', flexShrink: 0 }}
+                  onClick={onOpenSettings}
+                  title="DeepSeek API 设置"
+                >
+                  <Settings2 size={13} />
+                </button>
+              </>
+            ) : editorEngine === 'gemini_web' ? (
+              <div style={{ display: 'flex', alignItems: 'center', gap: 2, flexWrap: 'nowrap', marginLeft: 'auto', minWidth: 0 }}>
+                <button className="btn btn-ghost btn-sm" style={{ padding: '2px 4px' }} onClick={() => editorWebviewRef.current?.goBack?.()} title="后退">
+                  <ArrowLeft size={12} />
+                </button>
+                <button className="btn btn-ghost btn-sm" style={{ padding: '2px 4px' }} onClick={() => editorWebviewRef.current?.reload?.()} title="刷新">
+                  <RotateCw size={11} />
+                </button>
+                <button className="btn btn-sm" style={{ padding: '2px 6px', fontSize: 11 }} onClick={fillEditorWebviewPromptBtn} title="填入最近审校指令">① 填</button>
+                <button className="btn btn-primary btn-sm" style={{ padding: '2px 6px', fontSize: 11 }} onClick={grabEditorWebviewReplyAndResume} title="抓回回复并自动合入补丁">② 抓回</button>
+                {editorAutoWatch === 'watching' && (
+                  <button
+                    className="badge badge-accent"
+                    style={{ border: 'none', cursor: 'pointer', padding: '2px 5px', gap: 3 }}
+                    onClick={stopEditorWebCompletionWatch}
+                    title="正在监听编审网页回复（点击取消）"
+                  >
+                    <span className="dot dot-pulse" style={{ width: 6, height: 6 }} />
+                    监听
+                  </button>
+                )}
+                <div ref={editorWebMoreWrapRef} style={{ position: 'relative', flexShrink: 0 }}>
+                  <button
+                    className="btn btn-ghost btn-sm"
+                    style={{ padding: '2px 4px' }}
+                    onClick={() => setShowEditorWebMoreMenu((v) => !v)}
+                    title="更多编审网页操作"
+                  >
+                    <MoreHorizontal size={13} />
+                  </button>
+                  {showEditorWebMoreMenu && (
+                    <div className="menubar-dropdown right" style={{ minWidth: 168 }}>
+                      <button
+                        className="menubar-item"
+                        onClick={() => {
+                          setShowEditorWebMoreMenu(false);
+                          setEditorWebviewUrl('https://gemini.google.com/app');
+                          editorWebviewRef.current?.loadURL?.('https://gemini.google.com/app').catch(() => {});
+                        }}
+                      >
+                        <Plus size={13} />
+                        <span>新开干净审校页</span>
+                      </button>
+                      <button
+                        className="menubar-item"
+                        onClick={() => {
+                          setShowEditorWebMoreMenu(false);
+                          onOpenHandoff?.('antigravity');
+                        }}
+                      >
+                        <Sparkles size={13} />
+                        <span>总结并切回反重力/DeepSeek</span>
+                      </button>
+                      <button
+                        className="menubar-item"
+                        onClick={() => {
+                          setShowEditorWebMoreMenu(false);
+                          studio.openExternal(editorWebviewUrl);
+                        }}
+                      >
+                        <ExternalLink size={13} />
+                        <span>外置浏览器打开</span>
+                      </button>
+                    </div>
+                  )}
+                </div>
+              </div>
+            ) : (
           <>
             {IS_MCP ? (
               <span style={{ color: 'var(--text-muted)', fontSize: 11 }}>MCP 插件直连</span>
             ) : (
               <select
                 className="select"
-                style={{ flex: 1, minWidth: 0, padding: '2px 6px', fontSize: 11 }}
+                style={{ flex: 1, minWidth: 0, padding: '2px 6px', fontSize: 11, height: 24 }}
                 value={agyModel}
                 onChange={(e) => onChangeAgyModel(e.target.value)}
                 title={orchestratorSummary || '切换反重力（编辑）模型'}
@@ -638,8 +951,16 @@ export const RightAiDock = forwardRef<RightAiDockHandle, RightAiDockProps>(funct
               </select>
             )}
             <button
+              className={`btn btn-sm ${minQuotaPct !== null && minQuotaPct <= 15 ? 'btn-primary' : 'btn-ghost'}`}
+              style={{ padding: '2px 6px', fontSize: 11, flexShrink: 0 }}
+              onClick={() => onOpenHandoff?.()}
+              title="额度不够？让 DeepSeek 生成交接总结并无缝切换至 Gemini 网页编审或 DeepSeek"
+            >
+              接棒
+            </button>
+            <button
               className="btn btn-ghost btn-sm"
-              style={{ padding: '2px 4px' }}
+              style={{ padding: '2px 4px', flexShrink: 0 }}
               onClick={onOpenSettings}
               title="模型与交响乐团设置（规划器 / 执行器 / 思考强度）"
             >
@@ -747,6 +1068,8 @@ export const RightAiDock = forwardRef<RightAiDockHandle, RightAiDockProps>(funct
               )}
             </div>
           </>
+            )}
+          </div>
         ) : (
           <div style={{ display: 'flex', alignItems: 'center', gap: 4, width: '100%', flexWrap: 'nowrap', minWidth: 0 }}>
             <select
@@ -842,8 +1165,30 @@ export const RightAiDock = forwardRef<RightAiDockHandle, RightAiDockProps>(funct
         </div>
       )}
 
-      {/* Main Chat / Persistent Webview Body (never unmounts webview on tab switch!) */}
+      {/* Main Chat / Persistent Webview Body (never unmounts either webview on tab switch!) */}
       <div style={{ flex: 1, minHeight: 0, position: 'relative', display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
+        {isElectron && editorWebviewEverMounted && (
+          <div
+            style={{
+              position: 'absolute',
+              inset: 0,
+              display: 'flex',
+              flexDirection: 'column',
+              background: '#fff',
+              visibility: showEditorWebview ? 'visible' : 'hidden',
+              pointerEvents: showEditorWebview ? 'auto' : 'none',
+              zIndex: showEditorWebview ? 2 : 0,
+            }}
+          >
+            <webview
+              ref={editorWebviewRef}
+              src={initialEditorWebUrlRef.current}
+              partition="persist:gemini-web"
+              allowpopups={'true' as any}
+              style={{ flex: 1, width: '100%', border: 'none' }}
+            />
+          </div>
+        )}
         {isElectron && webviewEverMounted && (
           <div
             style={{
@@ -933,7 +1278,7 @@ export const RightAiDock = forwardRef<RightAiDockHandle, RightAiDockProps>(funct
       </div>
 
       {/* Bottom Composer with Collapsible Editorial Capsule */}
-      {tab === 'gemini' && geminiMode === 'web' && !webComposerOpen ? (
+      {anyWebviewActive && !webComposerOpen ? (
         <div className="composer-collapsed-bar">
           <button
             className="md-mini-btn"
@@ -952,7 +1297,7 @@ export const RightAiDock = forwardRef<RightAiDockHandle, RightAiDockProps>(funct
         </div>
       ) : (
       <div className="composer">
-        {tab === 'gemini' && geminiMode === 'web' && (
+        {anyWebviewActive && (
           <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: -2 }}>
             <button
               className="md-mini-btn"

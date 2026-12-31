@@ -333,15 +333,56 @@ export interface NotebookExportResult {
   includedLivingDocs: number;
 }
 
+export type EditorEngine = 'antigravity' | 'deepseek' | 'gemini_web';
+
 export type RelayStage =
   | 'idle'
   | 'antigravity_prompting'
   | 'gemini_writing'
   | 'waiting_gemini_web'
+  | 'waiting_editor_web'
   | 'antigravity_auditing'
   | 'antigravity_verifying'
   | 'error'
   | 'done';
+
+export interface InterruptedTaskInfo {
+  kind: string;
+  book: string;
+  chapterKey: string;
+  error: string;
+  failedAt: string;
+}
+
+export interface QuotaExhaustedEvent {
+  book: string;
+  chapterKey: string;
+  taskKind: string;
+  error: string;
+  hasDeepseekApiKey: boolean;
+  defaultTarget: 'gemini_web' | 'deepseek';
+  autoHandoff: boolean;
+}
+
+export interface HandoffPreviewResult {
+  ok: boolean;
+  brief: string;
+  usedDeepseek: boolean;
+  fallbackReason?: string;
+  charCount: number;
+  createdAt: string;
+}
+
+export interface HandoffExecuteResult {
+  ok: boolean;
+  brief: string;
+  usedDeepseek: boolean;
+  fallbackReason?: string;
+  targetEngine: EditorEngine;
+  resumed?: boolean;
+  resumedKind?: string;
+  bootstrap?: BootstrapData;
+}
 
 export interface RelayStatus {
   running: boolean;
@@ -352,6 +393,10 @@ export interface RelayStatus {
   updatedAt: string | null;
   hasPausedWebRelay?: boolean;
   pendingWriterPrompt?: string;
+  hasPausedEditorWebRelay?: boolean;
+  editorWebTaskKind?: string;
+  pendingEditorPrompt?: string;
+  interruptedTask?: InterruptedTaskInfo | null;
 }
 
 export interface StudioState {
@@ -375,6 +420,14 @@ export interface StudioState {
   orchestratorPlanner?: string;
   orchestratorExecutor?: string;
   directFileEdit?: boolean;
+  editorEngine?: EditorEngine;
+  deepseekBaseUrl?: string;
+  deepseekModel?: string;
+  hasDeepseekApiKey?: boolean;
+  deepseekApiKeyMasked?: string;
+  autoHandoffOnQuota?: boolean;
+  quotaFallbackTarget?: 'gemini_web' | 'deepseek';
+  localPromptAssembly?: boolean;
   geminiMode: 'agy_clean' | 'api' | 'web';
   geminiAgyModel: string;
   geminiModel: string;

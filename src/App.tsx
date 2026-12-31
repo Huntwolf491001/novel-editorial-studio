@@ -4,7 +4,9 @@ import type {
   BookFileEntry,
   BootstrapData,
   DialogItem,
+  EditorEngine,
   PrescanResult,
+  QuotaExhaustedEvent,
   RelayStatus,
   ReviewHunk,
   ReviewReadyToFinalize,
@@ -34,6 +36,7 @@ import { ImportManuscriptModal } from './components/ImportManuscriptModal';
 import { SplitChapterModal } from './components/SplitChapterModal';
 import { FinalizeTitleModal } from './components/FinalizeTitleModal';
 import { BookPacksModal } from './components/BookPacksModal';
+import { HandoffModal } from './components/HandoffModal';
 
 const CJK_RE = /[\u4e00-\u9fff]/g;
 function countCjk(text: string) {
@@ -143,6 +146,12 @@ export default function App() {
   } | null>(null);
   const [forceRightTab, setForceRightTab] = useState<'antigravity' | 'gemini' | null>(null);
   const [pendingWebFill, setPendingWebFill] = useState<{ prompt: string; autoSend?: boolean; at: number } | null>(null);
+  const [pendingEditorWebFill, setPendingEditorWebFill] = useState<{ prompt: string; autoSend?: boolean; openFreshChat?: boolean; kind?: string; at: number } | null>(null);
+  const [handoffModal, setHandoffModal] = useState<{
+    defaultTarget?: EditorEngine;
+    webTranscript?: { role: 'user' | 'assistant'; text: string }[] | null;
+    quotaEvent?: QuotaExhaustedEvent | null;
+  } | null>(null);
 
   const [findOpenSignal, setFindOpenSignal] = useState(0);
   const [replaceOpenSignal, setReplaceOpenSignal] = useState(0);
@@ -394,6 +403,48 @@ export default function App() {
       onGeminiWebFill: (info) => {
         setForceRightTab('gemini');
         setPendingWebFill({ prompt: info.prompt, autoSend: info.autoSend, at: Date.now() });
+      },
+      onEditorWebNavigate: (info) => {
+        setForceRightTab('antigravity');
+        if (info.url) {
+          setTimeout(() => rightDockRef.current?.navigateEditorWeb(info.url), 120);
+        }
+      },
+      onEditorWebFill: (info) => {
+        setForceRightTab('antigravity');
+        setPendingEditorWebFill({
+          prompt: info.prompt,
+          autoSend: info.autoSend,
+          openFreshChat: info.openFreshChat,
+          kind: info.kind,
+          at: Date.now(),
+        });
+      },
+      onAgyQuotaExhausted: async (ev) => {
+        showToast('检测到反重力额度已耗尽…');
+        if (ev.autoHandoff && (ev.defaultTarget === 'gemini_web' || (ev.defaultTarget === 'deepseek' && ev.hasDeepseekApiKey))) {
+          try {
+            const res = await studio.executeHandoff({
+              book: ev.book || bootRef.current?.activeBook || '',
+              chapterKey: ev.chapterKey,
+              fromEngine: 'antigravity',
+              targetEngine: ev.defaultTarget,
+              openFreshWebChat: true,
+              resumeInterrupted: true,
+            });
+            if (res.bootstrap) setBoot(res.bootstrap);
+            setForceRightTab('antigravity');
+            showToast(
+              ev.defaultTarget === 'deepseek'
+                ? '反重力额度耗尽，DeepSeek 已自动总结交接并续跑任务！'
+                : '反重力额度耗尽，已生成交接总结并切至 Gemini 编审网页！'
+            );
+            return;
+          } catch (err) {
+            showToast(`自动交接失败：${(err as Error).message}`);
+          }
+        }
+        setHandoffModal({ defaultTarget: ev.defaultTarget, quotaEvent: ev });
       },
       onEditorLoad: async (info) => {
         setActiveRelPath(info.relPath);
@@ -1363,6 +1414,41 @@ export default function App() {
             const found = res.bootstrap.agyStatus?.models?.find((m) => m.id === model);
             showToast(`反重力模型已切至：${found?.label || model}`);
           }}
+          editorEngine={boot.state.editorEngine || 'antigravity'}
+          deepseekModel={boot.state.deepseekModel || 'deepseek-chat'}
+          hasDeepseekApiKey={Boolean(boot.state.hasDeepseekApiKey)}
+          onChangeEditorEngine={async (engine) => {
+            const res = await studio.updateSettings({ editorEngine: engine });
+            setBoot(res.bootstrap);
+            showToast(
+              engine === 'deepseek'
+                ? '编审引擎已切至：DeepSeek API 全自动接管'
+                : engine === 'gemini_web'
+                ? '编审引擎已切至：Gemini 网页编审窗（双网页隔离）'
+                : '编审引擎已切回：反重力 CLI'
+            );
+          }}
+          onChangeDeepseekModel={async (model) => {
+            const res = await studio.updateSettings({ deepseekModel: model });
+            setBoot(res.bootstrap);
+            showToast(`DeepSeek 模型已切至：${model}`);
+          }}
+          onOpenHandoff={async (defaultTarget) => {
+            let webTranscript: { role: 'user' | 'assistant'; text: string }[] | null = null;
+            if ((boot.state.editorEngine || 'antigravity') === 'gemini_web') {
+              webTranscript = await rightDockRef.current?.extractEditorWebTranscript().catch(() => null) || null;
+            }
+            setHandoffModal({ defaultTarget, webTranscript });
+          }}
+          onResumeEditorWeb={async (text) => {
+            try {
+              await studio.resumeEditorWeb({ book: boot.activeBook, chapterKey: activeChapterKey, text });
+            } catch (err) {
+              showToast(`处理编审网页回复失败：${(err as Error).message}`);
+            }
+          }}
+          pendingEditorWebFill={pendingEditorWebFill}
+          onClearPendingEditorWebFill={() => setPendingEditorWebFill(null)}
           geminiMode={boot.state.geminiMode || 'agy_clean'}
           autoRelay={boot.state.autoRelay !== false}
           quotaMode={boot.state.quotaMode || 'mode1'}
@@ -1873,6 +1959,34 @@ export default function App() {
             </div>
           </div>
         </div>
+      )}
+
+      {handoffModal && boot?.activeBook && (
+        <HandoffModal
+          book={boot.activeBook}
+          chapterKey={activeChapterKey}
+          currentEngine={boot.state.editorEngine || 'antigravity'}
+          defaultTarget={handoffModal.defaultTarget}
+          hasDeepseekApiKey={Boolean(boot.state.hasDeepseekApiKey)}
+          interruptedTask={relayStatus.interruptedTask || null}
+          webTranscript={handoffModal.webTranscript || null}
+          editorContext={buildEditorContext()}
+          onClose={() => setHandoffModal(null)}
+          onOpenSettings={() => {
+            setHandoffModal(null);
+            setShowSettings(true);
+          }}
+          onCompleted={(res) => {
+            if (res.bootstrap) setBoot(res.bootstrap);
+            setForceRightTab('antigravity');
+            showToast(
+              res.resumed
+                ? `已无缝交接至 ${res.targetEngine} 并自动续跑中断任务！`
+                : `已无缝交接至 ${res.targetEngine}（交接总结已注入）`
+            );
+          }}
+          onToast={showToast}
+        />
       )}
 
       {toast && <div className="toast">{toast}</div>}

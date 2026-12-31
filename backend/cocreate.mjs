@@ -9,8 +9,9 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { runAgyPrompt } from './agy.mjs';
+import { isQuotaExhaustedError, runAgyPrompt } from './agy.mjs';
 import { initBook, resolveBookDir } from './core.mjs';
+import { callDeepseekApi } from './deepseek.mjs';
 import { exportBookKnowledgeBundle, listKbDocs, readKbDoc } from './knowledge.mjs';
 import { saveBookMemory } from './memory.mjs';
 import { resolveBookPackBundle } from './packs.mjs';
@@ -75,6 +76,9 @@ function formatConversation(history = []) {
 export async function runCocreateTurn({
   repoPath,
   agyRunner = runAgyPrompt,
+  deepseekRunner = callDeepseekApi,
+  editorEngine = 'antigravity',
+  deepseekConfig = null,
   agyModel = '',
   orchestrator = null,
   agyPath = '',
@@ -112,14 +116,41 @@ export async function runCocreateTurn({
     .filter(Boolean)
     .join('\n\n');
 
-  const res = await agyRunner({
-    prompt,
-    cwd: repoPath,
-    model: agyModel,
-    orchestrator: orchestrator || undefined,
-    customPath: agyPath,
-    allowTools: false,
-  });
+  let res;
+  if (editorEngine === 'deepseek' && deepseekConfig?.apiKey) {
+    res = await deepseekRunner({
+      apiKey: deepseekConfig.apiKey,
+      baseUrl: deepseekConfig.baseUrl,
+      model: deepseekConfig.model || 'deepseek-chat',
+      prompt,
+      temperature: 0.65,
+      maxTokens: 2500,
+    });
+  } else {
+    try {
+      res = await agyRunner({
+        prompt,
+        cwd: repoPath,
+        model: agyModel,
+        orchestrator: orchestrator || undefined,
+        customPath: agyPath,
+        allowTools: false,
+      });
+    } catch (err) {
+      if (isQuotaExhaustedError(err) && deepseekConfig?.apiKey) {
+        res = await deepseekRunner({
+          apiKey: deepseekConfig.apiKey,
+          baseUrl: deepseekConfig.baseUrl,
+          model: deepseekConfig.model || 'deepseek-chat',
+          prompt,
+          temperature: 0.65,
+          maxTokens: 2500,
+        });
+      } else {
+        throw err;
+      }
+    }
+  }
 
   return {
     ok: true,

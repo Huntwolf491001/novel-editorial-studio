@@ -798,7 +798,11 @@ export function getBootstrap(includePrivate = false) {
   return {
     repoExists,
     state: includePrivate
-      ? { ...sanitizeStateForPublic(state), geminiApiKeyMasked: state.geminiApiKey ? `${state.geminiApiKey.slice(0, 4)}••••${state.geminiApiKey.slice(-4)}` : '' }
+      ? {
+          ...sanitizeStateForPublic(state),
+          geminiApiKeyMasked: state.geminiApiKey ? `${state.geminiApiKey.slice(0, 4)}••••${state.geminiApiKey.slice(-4)}` : '',
+          deepseekApiKeyMasked: state.deepseekApiKey ? `${state.deepseekApiKey.slice(0, 4)}••••${state.deepseekApiKey.slice(-4)}` : '',
+        }
       : sanitizeStateForPublic(state),
     guardrailDefs: DEFAULT_GUARDRAILS,
     books,

@@ -11,6 +11,11 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 import { DATA_DIR } from './paths.mjs';
 
+export function isQuotaExhaustedError(errOrMsg) {
+  const s = typeof errOrMsg === 'string' ? errOrMsg : `${errOrMsg?.code || ''} ${errOrMsg?.message || ''}`;
+  return /quota|rate.?limit|429|resource.?exhausted|limit.?reached|exceeded|insufficient|out of credits|no.?remaining|exhausted|capacity|usage limit/i.test(s);
+}
+
 const execFileAsync = promisify(execFile);
 
 export function formatAgyModelLabel(id, rawLabel) {
@@ -474,7 +479,9 @@ export async function runAgyPrompt({
           reject(e);
           return;
         }
-        reject(new Error(`agy CLI 错误：${resultError}`));
+        const e = new Error(`agy CLI 错误：${resultError}`);
+        if (isQuotaExhaustedError(resultError)) e.code = 'QUOTA_EXHAUSTED';
+        reject(e);
         return;
       }
 
@@ -486,7 +493,9 @@ export async function runAgyPrompt({
           reject(e);
           return;
         }
-        reject(new Error(`agy CLI 退出码 ${code}：${combinedErr.slice(0, 500) || '无错误详情'}`));
+        const e = new Error(`agy CLI 退出码 ${code}：${combinedErr.slice(0, 500) || '无错误详情'}`);
+        if (isQuotaExhaustedError(combinedErr)) e.code = 'QUOTA_EXHAUSTED';
+        reject(e);
         return;
       }
 

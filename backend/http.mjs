@@ -42,6 +42,7 @@ import {
   updateState,
   wrapAsTextCodeblock,
 } from './core.mjs';
+import { callDeepseekApi, testDeepseekConnection } from './deepseek.mjs';
 import { callGeminiApi, generateSplitHalf } from './gemini.mjs';
 import {
   executeManuscriptImport,
@@ -1007,6 +1008,82 @@ export function createStudioHttpServer({
           return;
         }
 
+        if (pathname === '/api/relay/resume-editor-web' && method === 'POST') {
+          const body = await readJsonBody(req);
+          const job = relay.resumeFromEditorWeb({
+            book: body.book || state.activeBook,
+            chapterKey: body.chapterKey,
+            text: String(body.text || ''),
+          });
+          if (body.await === true) {
+            sendJson(res, 200, await job);
+          } else {
+            job.catch((err) => {
+              broadcast('relay-error', { error: err?.message || String(err) });
+            });
+            sendJson(res, 202, { ok: true, resumed: true });
+          }
+          return;
+        }
+
+        if (pathname === '/api/deepseek/test' && method === 'POST') {
+          const body = await readJsonBody(req);
+          const apiKey = String(body.apiKey || '').trim() || state.deepseekApiKey || '';
+          const baseUrl = String(body.baseUrl || '').trim() || state.deepseekBaseUrl || 'https://api.deepseek.com';
+          const model = String(body.model || '').trim() || state.deepseekModel || 'deepseek-chat';
+          const result = await testDeepseekConnection({ apiKey, baseUrl, model });
+          sendJson(res, 200, result);
+          return;
+        }
+
+        if (pathname === '/api/handoff/preview' && method === 'POST') {
+          const body = await readJsonBody(req);
+          const result = await relay.previewHandoff({
+            book: body.book || state.activeBook,
+            chapterKey: body.chapterKey || '',
+            fromEngine: body.fromEngine || '',
+            toEngine: body.targetEngine || body.toEngine || 'gemini_web',
+            webTranscript: Array.isArray(body.webTranscript) ? body.webTranscript : null,
+            editorContext: body.editorContext || null,
+          });
+          sendJson(res, 200, result);
+          return;
+        }
+
+        if (pathname === '/api/handoff/execute' && method === 'POST') {
+          const body = await readJsonBody(req);
+          const result = await relay.executeHandoff({
+            book: body.book || state.activeBook,
+            chapterKey: body.chapterKey || '',
+            fromEngine: body.fromEngine || '',
+            targetEngine: body.targetEngine || 'gemini_web',
+            webTranscript: Array.isArray(body.webTranscript) ? body.webTranscript : null,
+            editorContext: body.editorContext || null,
+            customBrief: typeof body.customBrief === 'string' ? body.customBrief : '',
+            openFreshWebChat: body.openFreshWebChat !== false,
+            resumeInterrupted: body.resumeInterrupted !== false,
+          });
+          const latestState = loadState();
+          const boot = getBootstrap(true);
+          const chapters = boot.repoExists && boot.activeBook
+            ? buildChapterTree(boot.files, latestState.chapterLinks?.[boot.activeBook] || {})
+            : [];
+          const activeDialogs = boot.activeBook ? loadBookDialogs(boot.activeBook) : null;
+          sendJson(res, 200, {
+            ...result,
+            bootstrap: {
+              ...boot,
+              chapters,
+              dialogs: activeDialogs,
+              agyStatus: cachedAgyStatus ? { ...cachedAgyStatus, models: cachedAgyModels } : undefined,
+              agyUsage: cachedAgyUsage,
+              relayStatus: relay.getStatus(),
+              bridge: { port: activePort, token: pairingToken, hasPendingPrompt: Boolean(pendingBridgeQueue.prompt) },
+            },
+          });
+          return;
+        }
+
         if (pathname === '/api/relay/resume-gemini' && method === 'POST') {
           const body = await readJsonBody(req);
           const job = relay.resumeWithGeminiDraft({
@@ -1122,6 +1199,12 @@ export function createStudioHttpServer({
           const body = await readJsonBody(req);
           const result = await runCocreateTurn({
             repoPath,
+            editorEngine: state.editorEngine || 'antigravity',
+            deepseekConfig: {
+              apiKey: state.deepseekApiKey || '',
+              baseUrl: state.deepseekBaseUrl || 'https://api.deepseek.com',
+              model: state.deepseekModel || 'deepseek-chat',
+            },
             agyModel: state.agyModel,
             orchestrator: {
               planner: state.orchestratorPlanner || '',
@@ -1434,6 +1517,13 @@ export function createStudioHttpServer({
             if (typeof body.orchestratorPlanner === 'string') s.orchestratorPlanner = body.orchestratorPlanner.trim();
             if (typeof body.orchestratorExecutor === 'string') s.orchestratorExecutor = body.orchestratorExecutor.trim();
             if (typeof body.directFileEdit === 'boolean') s.directFileEdit = body.directFileEdit;
+            if (['antigravity', 'deepseek', 'gemini_web'].includes(body.editorEngine)) s.editorEngine = body.editorEngine;
+            if (typeof body.deepseekApiKey === 'string') s.deepseekApiKey = body.deepseekApiKey.trim();
+            if (typeof body.deepseekBaseUrl === 'string' && body.deepseekBaseUrl.trim()) s.deepseekBaseUrl = body.deepseekBaseUrl.trim();
+            if (typeof body.deepseekModel === 'string' && body.deepseekModel.trim()) s.deepseekModel = body.deepseekModel.trim();
+            if (typeof body.autoHandoffOnQuota === 'boolean') s.autoHandoffOnQuota = body.autoHandoffOnQuota;
+            if (['gemini_web', 'deepseek'].includes(body.quotaFallbackTarget)) s.quotaFallbackTarget = body.quotaFallbackTarget;
+            if (typeof body.localPromptAssembly === 'boolean') s.localPromptAssembly = body.localPromptAssembly;
             if (typeof body.geminiAgyModel === 'string' && body.geminiAgyModel.trim()) s.geminiAgyModel = body.geminiAgyModel.trim();
             if (['agy_clean', 'api', 'web'].includes(body.geminiMode)) s.geminiMode = body.geminiMode;
             if (typeof body.geminiModel === 'string' && body.geminiModel.trim()) s.geminiModel = body.geminiModel.trim();

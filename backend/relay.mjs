@@ -7,8 +7,9 @@
  */
 
 import fs from 'node:fs';
-import { runAgyPrompt } from './agy.mjs';
+import { isQuotaExhaustedError, runAgyPrompt } from './agy.mjs';
 import { getNextDraftVersionPath } from './chapters.mjs';
+import { callDeepseekApi } from './deepseek.mjs';
 import {
   appendStyleLearning,
   computeNextFinalSeq,
@@ -27,8 +28,10 @@ import {
 import { diffParagraphs } from './diff.mjs';
 import { countCjkChars, extractTailSentences } from './format.mjs';
 import { runGeminiWriter } from './gemini.mjs';
+import { buildEditorWebOnboardingPrompt, generateHandoffBrief } from './handoff.mjs';
 import { retrieveKnowledgeContext } from './knowledge.mjs';
 import { buildSmartContextForChapter, mergeMemoryUpdate } from './memory.mjs';
+import { buildLocalWriterPrompt, numberParagraphs, parsePatchResponse } from './patch.mjs';
 import {
   DEFAULT_GUARDRAILS,
   loadBookDialogs,
@@ -311,16 +314,124 @@ export function createRelayOrchestrator({
   queueBridgePrompt = () => {},
   agyRunner = runAgyPrompt,
   geminiRunner = runGeminiWriter,
+  deepseekRunner = callDeepseekApi,
 } = {}) {
   let activeRun = null;
+  let lastInterruptedTask = null;
+  let pendingEditorWebBrief = '';
   let lastStatus = {
     running: false,
-    stage: 'idle', // idle | antigravity_prompting | gemini_writing | waiting_gemini_web | antigravity_auditing | antigravity_verifying | error | done
+    stage: 'idle', // idle | antigravity_prompting | gemini_writing | waiting_gemini_web | waiting_editor_web | antigravity_auditing | antigravity_verifying | error | done
     message: '就绪',
     book: '',
     chapterKey: '',
     updatedAt: null,
   };
+
+  function getDeepseekConfig(state) {
+    return {
+      apiKey: state?.deepseekApiKey || '',
+      baseUrl: state?.deepseekBaseUrl || 'https://api.deepseek.com',
+      model: state?.deepseekModel || 'deepseek-chat',
+    };
+  }
+
+  function handleAgyFailure(err, taskInfo) {
+    if (err?.code === 'QUOTA_EXHAUSTED' || isQuotaExhaustedError(err)) {
+      const state = loadState();
+      lastInterruptedTask = {
+        ...taskInfo,
+        error: err?.message || String(err),
+        failedAt: new Date().toISOString(),
+      };
+      broadcast('agy-quota-exhausted', {
+        book: taskInfo.book,
+        chapterKey: taskInfo.chapterKey || '',
+        taskKind: taskInfo.kind,
+        error: lastInterruptedTask.error,
+        hasDeepseekApiKey: Boolean(state.deepseekApiKey && state.deepseekApiKey.trim()),
+        defaultTarget: state.quotaFallbackTarget === 'deepseek' ? 'deepseek' : 'gemini_web',
+        autoHandoff: state.autoHandoffOnQuota !== false,
+      });
+      return true;
+    }
+    return false;
+  }
+
+  function buildPatchAuditPrompt({
+    chapterKey,
+    rawRelPath,
+    normalizedRaw,
+    auditOutline,
+    auditSmartCtx,
+    promptCtx,
+    auditKb,
+    auditAnchors,
+    recentExpr,
+    scan,
+  }) {
+    const { numberedText } = numberParagraphs(normalizedRaw);
+    return [
+      `你是资深中文文学编辑。请对 ${chapterKey} 初稿（\`${rawRelPath}\`）做去 AI 味精修与客观问题审查。`,
+      `【省额度段落补丁协议（极其重要）】`,
+      `- 下方正文已按自然段编号为 [P01]、[P02]……`,
+      `- **严禁复述整章正文！**只针对确实存在 AI 味、塑料书面动词、逻辑穿帮或硬护栏问题的段落，输出精简 XML 补丁：`,
+      `  \`<PATCH p="7" cat="P2" reason="去掉塑料书面动词">改后完整段落</PATCH>\``,
+      `- 如需删除某段，加 \`op="delete"\`；如需在某段后新增一段，加 \`op="insert_after"\`。`,
+      `- 开头简短给出分级：\`<GRADE>L0/L1/L2/L3/L4</GRADE>\` 与一句总评。`,
+      '',
+      auditOutline ? `【本章细纲】\n${auditOutline}` : '',
+      auditSmartCtx?.memoryBlock ? `【结构化长篇记忆（防吃书核对）】\n${auditSmartCtx.memoryBlock}` : '',
+      auditSmartCtx?.bibleBlock ? `【故事圣经关键护栏】\n${auditSmartCtx.bibleBlock}` : '',
+      auditSmartCtx?.voicesBlock ? `【出场角色声纹】\n${auditSmartCtx.voicesBlock}` : '',
+      promptCtx?.auditChecklistBlock ? `【外挂包审稿反穿帮红线】\n${promptCtx.auditChecklistBlock}` : '',
+      auditKb?.promptBlock || '',
+      auditAnchors ? `【监制文风锚点】\n${auditAnchors}` : '',
+      recentExpr ? `【近期错题偏好】\n${recentExpr}` : '',
+      `【prescan.py 预检摘要】\n${scan.markdown}`,
+      `【编号初稿正文（${rawRelPath}）】\n${numberedText}`,
+    ]
+      .filter(Boolean)
+      .join('\n\n');
+  }
+
+  function buildVerifyPatchPrompt({
+    chapterKey,
+    savedRelPath,
+    normalizedUser,
+    uncheckedGuardrails,
+    scan,
+    userEdits,
+    verifySmartCtx,
+    promptCtx,
+    existingFinalSamples,
+  }) {
+    const { numberedText } = numberParagraphs(normalizedUser);
+    return [
+      `你是中文小说终审编辑。监制已亲手审校完 ${chapterKey}（${savedRelPath}），现在执行「完成审查」客观核查。`,
+      `【极其重要】尊重监制的有意文风与表达！只修正客观错误：错别字、漏标点、硬护栏冲突、明确吃书与红灯 P3/P5/P6。没有客观问题必须直接判 PASS！`,
+      uncheckedGuardrails.length > 0 ? `【监制尚未勾选的硬护栏（请重点核对）】\n${uncheckedGuardrails.join('\n')}` : '',
+      `【prescan.py 预检摘要】\n${scan.markdown}`,
+      userEdits.count > 0 ? `【监制亲手修改逐段对照（共 ${userEdits.count} 处）】\n${userEdits.markdown}` : '',
+      verifySmartCtx?.memoryBlock ? `【结构化长篇记忆】\n${verifySmartCtx.memoryBlock}` : '',
+      verifySmartCtx?.bibleBlock ? `【故事圣经关键护栏】\n${verifySmartCtx.bibleBlock}` : '',
+      verifySmartCtx?.voicesBlock ? `【出场角色声纹】\n${verifySmartCtx.voicesBlock}` : '',
+      promptCtx?.auditChecklistBlock ? `【外挂包审稿反穿帮红线】\n${promptCtx.auditChecklistBlock}` : '',
+      `【待核查正文（已编号，勿复述全文）】\n${numberedText}`,
+      [
+        `【严格输出格式】`,
+        `- 无客观问题：\`<VERDICT>PASS</VERDICT>\``,
+        `- 有客观问题：\`<VERDICT>NEEDS_FIX</VERDICT>\` + 仅针对出错段落输出 \`<PATCH p="7" cat="客观类别" reason="原因">改后段落</PATCH>\``,
+        `- 错题学习（最多 8 条）：\`<LEARNED_FIXES>[{"category":"P2","orig":"...","revised":"...","why":"..."}]</LEARNED_FIXES>\``,
+        `- 正向文风规则（最多 3 条）：\`<STYLE_INSIGHTS>["..."]</STYLE_INSIGHTS>\``,
+        `- 可选亮眼微样段：\`<STYLE_SAMPLE>{"title":"亮点名","text":"原文"}</STYLE_SAMPLE>\``,
+        `- 若判 PASS，附结构化记忆增量：\`<MEMORY_UPDATE>{...}</MEMORY_UPDATE>\``,
+        `- 若判 PASS，提供 3–4 个章名建议${existingFinalSamples.length ? `（参考近期定稿：${existingFinalSamples.join('、')}）` : ''}：\`<TITLE_SUGGESTIONS>["章名1","章名2","章名3"]</TITLE_SUGGESTIONS>\``,
+      ].join('\n'),
+    ]
+      .filter(Boolean)
+      .join('\n\n');
+  }
 
   function setStatus(patch) {
     lastStatus = {
@@ -396,7 +507,23 @@ export function createRelayOrchestrator({
       ...lastStatus,
       hasPausedWebRelay: Boolean(activeRun && lastStatus.stage === 'waiting_gemini_web'),
       pendingWriterPrompt: activeRun?.writerPrompt || '',
+      hasPausedEditorWebRelay: Boolean(activeRun && lastStatus.stage === 'waiting_editor_web'),
+      editorWebTaskKind: activeRun?.editorWebPending?.kind || '',
+      pendingEditorPrompt: activeRun?.editorWebPending?.prompt || '',
+      interruptedTask: lastInterruptedTask
+        ? {
+            kind: lastInterruptedTask.kind,
+            book: lastInterruptedTask.book,
+            chapterKey: lastInterruptedTask.chapterKey || '',
+            error: lastInterruptedTask.error,
+            failedAt: lastInterruptedTask.failedAt,
+          }
+        : null,
     };
+  }
+
+  function getInterruptedTask() {
+    return lastInterruptedTask;
   }
 
   function abortRun() {
@@ -603,11 +730,125 @@ export function createRelayOrchestrator({
     }
 
     // Mode 1: Direct in-place file editing (default, saves output quota & live preview)
+    const editorEngine = state.editorEngine || 'antigravity';
     const useDirectFileEdit = state.directFileEdit !== false;
     const filesAfterRaw = listBookFiles(repoPath, book);
     const v1RelPath = getNextDraftVersionPath(filesAfterRaw, chapterKey);
     const v1AbsPath = resolveBookFile(repoPath, book, v1RelPath).absPath;
     saveBookFile(repoPath, book, v1RelPath, normalizedRaw, { normalize: false });
+
+    // Non-Antigravity Editor Engines (DeepSeek API or Gemini Editor Webview) use compact XML <PATCH> protocol
+    if (editorEngine === 'deepseek' || editorEngine === 'gemini_web') {
+      const patchPrompt = buildPatchAuditPrompt({
+        chapterKey,
+        rawRelPath,
+        normalizedRaw,
+        auditOutline,
+        auditSmartCtx,
+        promptCtx,
+        auditKb,
+        auditAnchors,
+        recentExpr,
+        scan,
+      });
+
+      if (editorEngine === 'gemini_web') {
+        const fullWebPrompt = pendingEditorWebBrief
+          ? buildEditorWebOnboardingPrompt({
+              brief: pendingEditorWebBrief,
+              bookTitle: bookConfig?.title || book,
+              nextTaskPrompt: patchPrompt,
+            })
+          : patchPrompt;
+        const openFresh = Boolean(pendingEditorWebBrief);
+        pendingEditorWebBrief = '';
+
+        activeRun = activeRun || { id: `ew_${Date.now()}`, abortController, book, chapterKey };
+        activeRun.editorWebPending = {
+          kind: 'audit',
+          book,
+          chapterKey,
+          rawRelPath,
+          v1RelPath,
+          normalizedRaw,
+          scan,
+          prompt: fullWebPrompt,
+        };
+        appendChat(book, 'antigravity', makeMsg('user', `【自动送审】${chapterKey} 初稿已编号发往 Gemini 编审网页（补丁模式）`, { kind: 'audit_request', engine: 'gemini_web' }));
+        broadcast('editor-web-fill', {
+          prompt: fullWebPrompt,
+          autoSend: Boolean(state.autoRelay),
+          openFreshChat: openFresh,
+          kind: 'audit',
+        });
+        setStatus({
+          running: true,
+          stage: 'waiting_editor_web',
+          message: state.autoRelay
+            ? '已将编号初稿发往 Gemini 编审网页，等待补丁回复并自动合入编辑区…'
+            : '编号初稿已填入 Gemini 编审网页，生成后点「② 抓回」自动合入补丁！',
+          book,
+          chapterKey,
+        });
+        return { ok: true, paused: true, stage: 'waiting_editor_web', rawRelPath, v1RelPath };
+      }
+
+      // DeepSeek API editor audit
+      const dsStreamId = `stream_ds_${Date.now()}`;
+      setStatus({
+        running: true,
+        stage: 'antigravity_auditing',
+        message: `DeepSeek（${state.deepseekModel || 'deepseek-chat'}）正在以补丁模式精修 ${chapterKey}…`,
+        book,
+        chapterKey,
+      });
+      const dsRes = await deepseekRunner({
+        ...getDeepseekConfig(state),
+        prompt: consumeCarryover(book, 'antigravity', patchPrompt),
+        temperature: 0.35,
+        maxTokens: 3200,
+        signal: abortController?.signal,
+        onChunk: (text) => broadcast('chat-chunk', { book, lane: 'antigravity', id: dsStreamId, text }),
+      });
+      const patched = parsePatchResponse(dsRes.text, normalizedRaw);
+      const auditedText = patched.patchedText;
+      saveBookFile(repoPath, book, v1RelPath, auditedText, { normalize: true });
+      const finalScan = await runPrescan({ repoPath, slug: book, relPath: v1RelPath, beforeRelPath: rawRelPath, historyRelPaths: 'auto' });
+      const diff = enrichHunksWithNotes(diffParagraphs(normalizedRaw, auditedText), patched.editNotes);
+      appendChat(
+        book,
+        'antigravity',
+        makeMsg('assistant', dsRes.text, {
+          kind: 'audit',
+          engine: 'deepseek',
+          model: dsRes.model,
+          rawRelPath,
+          revisedRelPath: v1RelPath,
+          prescanSummary: finalScan.markdown,
+          editCount: diff.summary.modified + diff.summary.added + diff.summary.removed,
+          patchMode: patched.mode,
+        })
+      );
+      broadcast('editor-load', {
+        book,
+        chapterKey,
+        relPath: v1RelPath,
+        prevRelPath: rawRelPath,
+        content: auditedText,
+        prescan: finalScan,
+        initialDiff: diff,
+        liveEditing: false,
+      });
+      activeRun = null;
+      setStatus({
+        running: false,
+        stage: 'done',
+        message: `DeepSeek 精修完成（${patched.appliedCount} 处补丁），已载入编辑区（${v1RelPath}）`,
+        book,
+        chapterKey,
+      });
+      return { ok: true, engine: 'deepseek', rawRelPath, revisedRelPath: v1RelPath, content: auditedText, prescan: finalScan, diff };
+    }
 
     const agInfo = getActiveSessionInfo(book, 'antigravity');
     const streamId = `stream_ag_${Date.now()}`;
@@ -947,41 +1188,91 @@ export function createRelayOrchestrator({
         .filter(Boolean)
         .join('\n\n');
 
-      const agInfo = getActiveSessionInfo(book, 'antigravity');
-      const agStreamId = `stream_agp_${Date.now()}`;
-      const agRes = await agyRunner({
-        prompt: consumeCarryover(book, 'antigravity', promptEngineerInstruction),
-        cwd: repoPath,
-        model: state.agyModel,
-        ...getAgyOrchestratorOpts(state),
-        customPath: state.agyPath,
-        resumeSessionId: forceClean ? '' : agInfo.sessionId,
-        allowTools: false,
-        signal: abortController.signal,
-        onToolStep: makeToolStepHandler(book, chapterKey, state.agyModel),
-        onChunk: (text) => {
-          broadcast('chat-chunk', { book, lane: 'antigravity', id: agStreamId, text });
-        },
-      });
-      saveSessionId(book, 'agySessionId', agRes.sessionId);
+      const editorEngine = state.editorEngine || 'antigravity';
+      const useLocalPrompt = editorEngine === 'gemini_web' || Boolean(state.localPromptAssembly);
+      let writerPrompt = '';
+      let shouldCleanGemini = forceClean;
 
-      const writerPrompt = extractPromptBlock(agRes.text);
-      const shouldCleanGemini = forceClean || /true/i.test(extractTag(agRes.text, 'CLEAN_CHAT'));
+      if (useLocalPrompt) {
+        writerPrompt = buildLocalWriterPrompt({
+          bookConfig,
+          chapterKey,
+          userRequest,
+          templateMode,
+          targetWords,
+          pov,
+          hardState,
+          infoBoundary,
+          tailText,
+          chapterOutline,
+          smartCtx,
+          kbCtx,
+          promptCtx,
+          anchorsBlock,
+          samplesBlock,
+        });
+        appendChat(
+          book,
+          'antigravity',
+          makeMsg('assistant', `【本地五胶囊直装 · 0 额度】已生成 ${chapterKey} 正向执笔 Prompt 并自动转发执笔窗口。\n\n${writerPrompt}`, {
+            kind: 'writer_prompt',
+            writerPrompt,
+            cleanChat: shouldCleanGemini,
+            templateMode,
+            forwardedToGemini: true,
+            localPrompt: true,
+          })
+        );
+      } else {
+        const agInfo = getActiveSessionInfo(book, 'antigravity');
+        const agStreamId = `stream_agp_${Date.now()}`;
+        let agRes;
+        if (editorEngine === 'deepseek') {
+          agRes = await deepseekRunner({
+            ...getDeepseekConfig(state),
+            prompt: consumeCarryover(book, 'antigravity', promptEngineerInstruction),
+            temperature: 0.45,
+            maxTokens: 3200,
+            signal: abortController.signal,
+            onChunk: (text) => broadcast('chat-chunk', { book, lane: 'antigravity', id: agStreamId, text }),
+          });
+        } else {
+          agRes = await agyRunner({
+            prompt: consumeCarryover(book, 'antigravity', promptEngineerInstruction),
+            cwd: repoPath,
+            model: state.agyModel,
+            ...getAgyOrchestratorOpts(state),
+            customPath: state.agyPath,
+            resumeSessionId: forceClean ? '' : agInfo.sessionId,
+            allowTools: false,
+            signal: abortController.signal,
+            onToolStep: makeToolStepHandler(book, chapterKey, state.agyModel),
+            onChunk: (text) => {
+              broadcast('chat-chunk', { book, lane: 'antigravity', id: agStreamId, text });
+            },
+          });
+          saveSessionId(book, 'agySessionId', agRes.sessionId);
+        }
+
+        writerPrompt = extractPromptBlock(agRes.text);
+        shouldCleanGemini = forceClean || /true/i.test(extractTag(agRes.text, 'CLEAN_CHAT'));
+
+        appendChat(
+          book,
+          'antigravity',
+          makeMsg('assistant', agRes.text, {
+            kind: 'writer_prompt',
+            writerPrompt,
+            cleanChat: shouldCleanGemini,
+            templateMode,
+            forwardedToGemini: true,
+          })
+        );
+      }
+
       activeRun.writerPrompt = writerPrompt;
       const savedPrompt = saveChapterPrompt(repoPath, book, chapterKey, { writerPrompt, templateMode, userRequest });
       if (savedPrompt) broadcast('file-changed', { eventType: 'change', filename: `${book}/${savedPrompt.relPath}`, at: Date.now() });
-
-      appendChat(
-        book,
-        'antigravity',
-        makeMsg('assistant', agRes.text, {
-          kind: 'writer_prompt',
-          writerPrompt,
-          cleanChat: shouldCleanGemini,
-          templateMode,
-          forwardedToGemini: true,
-        })
-      );
 
       // Stage 2: Forward to Gemini
       const geminiMode = state.geminiMode || 'agy_clean';
@@ -1114,8 +1405,20 @@ export function createRelayOrchestrator({
 
       return await continueFromGeminiDraft({ book, chapterKey, draftText: gmRes.text, abortController, quotaMode: effectiveQuota });
     } catch (err) {
+      const quotaHit = handleAgyFailure(err, {
+        kind: 'start_relay',
+        book,
+        chapterKey,
+        args: { book, chapterKey, userRequest, cleanChat, targetWords, templateMode, quotaMode, selectedCharacterIds, pov, hardState, infoBoundary, editorContext },
+      });
       activeRun = null;
-      setStatus({ running: false, stage: 'error', message: err?.message || String(err), book, chapterKey });
+      setStatus({
+        running: false,
+        stage: 'error',
+        message: quotaHit ? '反重力额度已耗尽，可一键交接至 Gemini 网页编审或 DeepSeek 接管' : err?.message || String(err),
+        book,
+        chapterKey,
+      });
       throw err;
     }
   }
@@ -1135,8 +1438,21 @@ export function createRelayOrchestrator({
         prevRawRelPath: prevRaw,
       });
     } catch (err) {
+      const quotaHit = handleAgyFailure(err, {
+        kind: 'audit_draft',
+        book: targetBook,
+        chapterKey: targetChapter,
+        draftText: text,
+        prevRawRelPath: activeRun?.awaitingMode2V2 ? activeRun.rawRelPath : null,
+      });
       activeRun = null;
-      setStatus({ running: false, stage: 'error', message: err?.message || String(err), book: targetBook, chapterKey: targetChapter });
+      setStatus({
+        running: false,
+        stage: 'error',
+        message: quotaHit ? '反重力额度已耗尽，可一键交接至 Gemini 网页编审或 DeepSeek 接管' : err?.message || String(err),
+        book: targetBook,
+        chapterKey: targetChapter,
+      });
       throw err;
     }
   }
@@ -1206,10 +1522,157 @@ export function createRelayOrchestrator({
     appendChat(book, 'antigravity', makeMsg('user', `请对 ${savedRelPath} 执行「完成审查」客观终审（确认无误即落入 ${finalName}）。`, { kind: 'review_submit' }));
 
     try {
+      const editorEngine = state.editorEngine || 'antigravity';
       const useDirectReview = state.directFileEdit !== false;
       const uncheckedGuardrails = guardrailsChecked
         ? DEFAULT_GUARDRAILS.filter((g) => !guardrailsChecked[g.id]).map((g) => `- ${g.label}`)
         : [];
+
+      const bookConfig = readBookConfig(repoPath, book);
+      const promptCtx = getPromptContext(repoPath, book, bookConfig);
+
+      // Helper for non-Antigravity review result processing
+      const applyVerifyOutput = async (rawText, engineTag, parsedRevised, parsedNotes) => {
+        const verdictRaw = extractTag(rawText, 'VERDICT').toUpperCase();
+        const isPass =
+          verdictRaw === 'PASS' ||
+          (!verdictRaw.includes('NEEDS_FIX') && (!parsedRevised || parsedRevised.trim() === normalizedUser.trim()));
+
+        const learned = parseJsonArrayTag(rawText, 'LEARNED_FIXES');
+        let fixesLogged = 0;
+        for (const item of learned.slice(0, 8)) {
+          if (item?.orig && item?.revised && item?.why) {
+            const ok = await logFix({
+              repoPath,
+              slug: book,
+              chapter: chapterKey,
+              category: item.category || 'P2',
+              orig: item.orig,
+              revised: item.revised,
+              why: item.why,
+            }).then(() => true).catch(() => false);
+            if (ok) fixesLogged++;
+          }
+        }
+        const rawInsights = parseJsonArrayTag(rawText, 'STYLE_INSIGHTS');
+        const rawSample = parseJsonObjectTag(rawText, 'STYLE_SAMPLE');
+        const styleRes = appendStyleLearning({
+          repoPath,
+          slug: book,
+          chapterKey,
+          insights: rawInsights.slice(0, 3),
+          sample: rawSample,
+        });
+        const exprStatus = parseExpressionLog(repoPath, book);
+        const learningSummary = {
+          userEditCount: userEdits.count,
+          fixesLogged,
+          insightsAdded: styleRes.insightsAdded,
+          sampleAdded: styleRes.sampleAdded,
+          expressionTotal: exprStatus.total,
+          needsDistill: exprStatus.needsDistill,
+        };
+        if (exprStatus.needsDistill) broadcast('distill-recommended', { book, total: exprStatus.total });
+        const suggestedTitles = parseJsonArrayTag(rawText, 'TITLE_SUGGESTIONS')
+          .map((t) => String(t || '').replace(/^[\d\-–—.\s《》]+/, '').replace(/[《》]+$/g, '').trim())
+          .filter((t) => t.length >= 2 && t.length <= 28)
+          .slice(0, 4);
+
+        if (isPass) {
+          const rawMemoryUpdate = parseJsonObjectTag(rawText, 'MEMORY_UPDATE');
+          const memRes = rawMemoryUpdate ? mergeMemoryUpdate(repoPath, book, chapterKey, rawMemoryUpdate) : { updated: false };
+          learningSummary.memoryUpdated = memRes.updated;
+          if (deferFinalize) {
+            appendChat(book, 'antigravity', makeMsg('assistant', rawText, { kind: 'verdict_pass_pending_title', engine: engineTag, nextSeq: nextSeq.padded, suggestedTitles, learningSummary }));
+            broadcast('review-ready-to-finalize', { book, chapterKey, savedRelPath, content: normalizedUser, nextSeq: nextSeq.padded, suggestedTitles, defaultFilename: targetFinalFilename || `${nextSeq.padded}.md`, alsoExportDesktop: shouldExportDesktop, learningSummary });
+            activeRun = null;
+            setStatus({ running: false, stage: 'done', message: `终审通过！请选择或确认章名后入库 ${nextSeq.padded}`, book, chapterKey });
+            return { verdict: 'PASS', deferred: true, savedRelPath, nextSeq: nextSeq.padded, suggestedTitles, learningSummary };
+          }
+          const fin = finalizeChapter({ repoPath, desktopExportDir: state.desktopExportDir, slug: book, sourceRelPath: savedRelPath, targetFilename: finalName, contentOverride: normalizedUser, stripLeadingTitle: true, alsoExportDesktop: shouldExportDesktop, overwriteDesktop: false });
+          updateState((s) => {
+            if (!s.chapterLinks[book]) s.chapterLinks[book] = {};
+            s.chapterLinks[book][chapterKey] = finalName;
+            return s;
+          });
+          appendChat(book, 'antigravity', makeMsg('assistant', rawText, { kind: 'verdict_pass', engine: engineTag, finalRelPath: fin.needsOverwriteConfirm ? '' : fin.finalRelPath, suggestedTitles, learningSummary }));
+          if (fin.needsOverwriteConfirm) {
+            broadcast('desktop-overwrite-confirm', { book, chapterKey, sourceRelPath: savedRelPath, targetFilename: finalName, content: normalizedUser, existingPath: fin.existingPath, diffSummary: fin.diffSummary });
+          } else {
+            broadcast('review-passed', { book, chapterKey, finalRelPath: fin.finalRelPath, exportedPath: fin.exportedPath, cjkChars: fin.cjkChars, content: normalizedUser, learningSummary });
+          }
+          activeRun = null;
+          setStatus({ running: false, stage: 'done', message: `终审通过，已落入 ${finalName}`, book, chapterKey });
+          return { verdict: 'PASS', finalized: fin, savedRelPath, targetFinalFilename: finalName, suggestedTitles, learningSummary };
+        }
+
+        const revisedText = parsedRevised || normalizedUser;
+        const diff = enrichHunksWithNotes(diffParagraphs(normalizedUser, revisedText), parsedNotes || []);
+        appendChat(book, 'antigravity', makeMsg('assistant', rawText, { kind: 'verdict_fix', engine: engineTag, editCount: diff.summary.modified + diff.summary.added + diff.summary.removed, learningSummary }));
+        broadcast('review-revisions', { book, chapterKey, savedRelPath, targetFinalFilename: finalName, userContent: normalizedUser, revisedText, diff, prescan: scan, learningSummary });
+        activeRun = null;
+        setStatus({ running: false, stage: 'done', message: `发现 ${diff.summary.modified + diff.summary.added + diff.summary.removed} 处客观修改，已在编辑区高亮等待你确认`, book, chapterKey });
+        return { verdict: 'NEEDS_FIX', savedRelPath, targetFinalFilename: finalName, revisedText, diff, prescan: scan, learningSummary };
+      };
+
+      if (editorEngine === 'deepseek' || editorEngine === 'gemini_web') {
+        const verifyPatchPrompt = buildVerifyPatchPrompt({
+          chapterKey,
+          savedRelPath,
+          normalizedUser,
+          uncheckedGuardrails,
+          scan,
+          userEdits,
+          verifySmartCtx,
+          promptCtx,
+          existingFinalSamples,
+        });
+
+        if (editorEngine === 'gemini_web') {
+          const fullWebPrompt = pendingEditorWebBrief
+            ? buildEditorWebOnboardingPrompt({ brief: pendingEditorWebBrief, bookTitle: bookConfig?.title || book, nextTaskPrompt: verifyPatchPrompt })
+            : verifyPatchPrompt;
+          const openFresh = Boolean(pendingEditorWebBrief);
+          pendingEditorWebBrief = '';
+          activeRun.editorWebPending = {
+            kind: 'verify',
+            book,
+            chapterKey,
+            savedRelPath,
+            normalizedUser,
+            userEdits,
+            scan,
+            finalName,
+            nextSeq,
+            shouldExportDesktop,
+            deferFinalize,
+            targetFinalFilename,
+            prompt: fullWebPrompt,
+          };
+          broadcast('editor-web-fill', { prompt: fullWebPrompt, autoSend: Boolean(state.autoRelay), openFreshChat: openFresh, kind: 'verify' });
+          setStatus({
+            running: true,
+            stage: 'waiting_editor_web',
+            message: state.autoRelay ? '已将终审任务发往 Gemini 编审网页，等待结论自动回传…' : '终审任务已填入 Gemini 编审网页，生成后点「② 抓回」完成终审！',
+            book,
+            chapterKey,
+          });
+          return { ok: true, paused: true, stage: 'waiting_editor_web', savedRelPath };
+        }
+
+        const dsStreamId = `stream_dsv_${Date.now()}`;
+        setStatus({ running: true, stage: 'antigravity_verifying', message: `DeepSeek（${state.deepseekModel || 'deepseek-chat'}）正在执行客观终审…`, book, chapterKey });
+        const dsRes = await deepseekRunner({
+          ...getDeepseekConfig(state),
+          prompt: consumeCarryover(book, 'antigravity', verifyPatchPrompt),
+          temperature: 0.25,
+          maxTokens: 3200,
+          signal: abortController.signal,
+          onChunk: (text) => broadcast('chat-chunk', { book, lane: 'antigravity', id: dsStreamId, text }),
+        });
+        const patched = parsePatchResponse(dsRes.text, normalizedUser);
+        return await applyVerifyOutput(dsRes.text, 'deepseek', patched.appliedCount > 0 ? patched.patchedText : '', patched.editNotes);
+      }
 
       const agInfo = getActiveSessionInfo(book, 'antigravity');
       const streamId = `stream_agv_${Date.now()}`;
@@ -1522,8 +1985,20 @@ export function createRelayOrchestrator({
 
       return { verdict: 'NEEDS_FIX', savedRelPath, targetFinalFilename: finalName, revisedText, diff, prescan: scan, learningSummary };
     } catch (err) {
+      const quotaHit = handleAgyFailure(err, {
+        kind: 'start_relay',
+        book,
+        chapterKey,
+        args: { book, chapterKey, userRequest, cleanChat, targetWords, templateMode, quotaMode, selectedCharacterIds, pov, hardState, infoBoundary, editorContext },
+      });
       activeRun = null;
-      setStatus({ running: false, stage: 'error', message: err?.message || String(err), book, chapterKey });
+      setStatus({
+        running: false,
+        stage: 'error',
+        message: quotaHit ? '反重力额度已耗尽，可一键交接至 Gemini 网页编审或 DeepSeek 接管' : err?.message || String(err),
+        book,
+        chapterKey,
+      });
       throw err;
     }
   }
@@ -1549,6 +2024,15 @@ export function createRelayOrchestrator({
       queueBridgePrompt(message, { book, direct: true });
       broadcast('gemini-web-fill', { prompt: message, autoSend: false });
       setStatus({ running: false, stage: 'done', message: '已将消息填入 Gemini 网页输入框，请检查后点击发送。', book, chapterKey: '' });
+      return msgObj;
+    }
+
+    // Handle direct chat routed to DeepSeek or Gemini Editor Webview
+    if (target === 'antigravity' && state.editorEngine === 'gemini_web') {
+      const msgObj = makeMsg('user', message, { kind: 'direct_editor_web' });
+      appendChat(book, 'antigravity', msgObj);
+      broadcast('editor-web-fill', { prompt: message, autoSend: false, kind: 'direct' });
+      setStatus({ running: false, stage: 'done', message: '已将消息填入 Gemini 编审网页输入框，请检查后点击发送。', book, chapterKey: '' });
       return msgObj;
     }
 
@@ -1606,6 +2090,30 @@ export function createRelayOrchestrator({
         saveSessionId(book, 'geminiWriterSessionId', gmRes.sessionId);
         const msg = makeMsg('assistant', gmRes.text, { kind: 'direct', model: gmRes.model });
         appendChat(book, 'gemini', msg);
+        activeRun = null;
+        setStatus({ running: false, stage: 'idle', message: '就绪', book, chapterKey: '' });
+        return msg;
+      }
+
+      if (target === 'antigravity' && state.editorEngine === 'deepseek') {
+        setStatus({ running: true, stage: 'antigravity_prompting', message: `DeepSeek（${state.deepseekModel || 'deepseek-chat'}）正在回复…`, book, chapterKey: '' });
+        const dsRes = await deepseekRunner({
+          ...getDeepseekConfig(state),
+          prompt: finalPrompt,
+          history: info.messages.slice(-10).map((m) => ({ role: m.role === 'user' ? 'user' : 'assistant', text: m.text })),
+          temperature: 0.5,
+          maxTokens: 3200,
+          signal: abortController.signal,
+          onChunk: (text) => broadcast('chat-chunk', { book, lane: 'antigravity', id: streamId, text }),
+        });
+        const patchText = extractTag(dsRes.text, 'BIBLE_PATCH');
+        const msg = makeMsg('assistant', dsRes.text, {
+          kind: 'direct',
+          engine: 'deepseek',
+          model: dsRes.model,
+          ...(patchText ? { biblePatch: { chapterKey: editorContext?.chapterKey || 'edit', patch: patchText } } : {}),
+        });
+        appendChat(book, 'antigravity', msg);
         activeRun = null;
         setStatus({ running: false, stage: 'idle', message: '就绪', book, chapterKey: '' });
         return msg;
@@ -1720,8 +2228,20 @@ export function createRelayOrchestrator({
       setStatus({ running: false, stage: 'done', message: `联动排查完成（共分析 ${diff.count} 处修改）`, book, chapterKey });
       return { ok: true, message: msg, biblePatch, editCount: diff.count };
     } catch (err) {
+      const quotaHit = handleAgyFailure(err, {
+        kind: 'start_relay',
+        book,
+        chapterKey,
+        args: { book, chapterKey, userRequest, cleanChat, targetWords, templateMode, quotaMode, selectedCharacterIds, pov, hardState, infoBoundary, editorContext },
+      });
       activeRun = null;
-      setStatus({ running: false, stage: 'error', message: err?.message || String(err), book, chapterKey });
+      setStatus({
+        running: false,
+        stage: 'error',
+        message: quotaHit ? '反重力额度已耗尽，可一键交接至 Gemini 网页编审或 DeepSeek 接管' : err?.message || String(err),
+        book,
+        chapterKey,
+      });
       throw err;
     }
   }
@@ -1807,15 +2327,284 @@ export function createRelayOrchestrator({
     };
   }
 
+  async function resumeFromEditorWeb({ book, chapterKey, text }) {
+    const cleanReply = String(text || '').trim();
+    if (!cleanReply) throw new Error('从 Gemini 编审网页抓回的内容为空');
+    const pending = activeRun?.editorWebPending || null;
+    const state = loadState();
+    const repoPath = state.repoPath;
+    const targetBook = pending?.book || book || state.activeBook;
+    const targetChapter = pending?.chapterKey || chapterKey || 'ch_new';
+
+    if (!pending) {
+      appendChat(targetBook, 'antigravity', makeMsg('assistant', cleanReply, { kind: 'direct', engine: 'gemini_web' }));
+      setStatus({ running: false, stage: 'done', message: '已抓回 Gemini 编审网页回复', book: targetBook, chapterKey: targetChapter });
+      return { ok: true, kind: 'direct', text: cleanReply };
+    }
+
+    if (pending.kind === 'audit') {
+      const { rawRelPath, v1RelPath, normalizedRaw } = pending;
+      const patched = parsePatchResponse(cleanReply, normalizedRaw);
+      const auditedText = patched.patchedText;
+      saveBookFile(repoPath, targetBook, v1RelPath, auditedText, { normalize: true });
+      const finalScan = await runPrescan({ repoPath, slug: targetBook, relPath: v1RelPath, beforeRelPath: rawRelPath, historyRelPaths: 'auto' });
+      const diff = enrichHunksWithNotes(diffParagraphs(normalizedRaw, auditedText), patched.editNotes);
+      appendChat(targetBook, 'antigravity', makeMsg('assistant', cleanReply, {
+        kind: 'audit',
+        engine: 'gemini_web',
+        rawRelPath,
+        revisedRelPath: v1RelPath,
+        prescanSummary: finalScan.markdown,
+        editCount: diff.summary.modified + diff.summary.added + diff.summary.removed,
+        patchMode: patched.mode,
+      }));
+      broadcast('editor-load', {
+        book: targetBook,
+        chapterKey: targetChapter,
+        relPath: v1RelPath,
+        prevRelPath: rawRelPath,
+        content: auditedText,
+        prescan: finalScan,
+        initialDiff: diff,
+        liveEditing: false,
+      });
+      activeRun = null;
+      setStatus({ running: false, stage: 'done', message: `编审网页补丁完成（${patched.appliedCount} 处），已载入编辑区（${v1RelPath}）`, book: targetBook, chapterKey: targetChapter });
+      return { ok: true, kind: 'audit', rawRelPath, revisedRelPath: v1RelPath, content: auditedText, prescan: finalScan, diff };
+    }
+
+    if (pending.kind === 'verify') {
+      const { savedRelPath, normalizedUser, userEdits, scan, finalName, nextSeq, shouldExportDesktop, deferFinalize, targetFinalFilename } = pending;
+      const verdictRaw = extractTag(cleanReply, 'VERDICT').toUpperCase();
+      const patched = parsePatchResponse(cleanReply, normalizedUser);
+      const isPass = verdictRaw === 'PASS' || (!verdictRaw.includes('NEEDS_FIX') && patched.appliedCount === 0);
+      const learned = parseJsonArrayTag(cleanReply, 'LEARNED_FIXES');
+      let fixesLogged = 0;
+      for (const item of learned.slice(0, 8)) {
+        if (item?.orig && item?.revised && item?.why) {
+          const ok = await logFix({ repoPath, slug: targetBook, chapter: targetChapter, category: item.category || 'P2', orig: item.orig, revised: item.revised, why: item.why }).then(() => true).catch(() => false);
+          if (ok) fixesLogged++;
+        }
+      }
+      const styleRes = appendStyleLearning({ repoPath, slug: targetBook, chapterKey: targetChapter, insights: parseJsonArrayTag(cleanReply, 'STYLE_INSIGHTS').slice(0, 3), sample: parseJsonObjectTag(cleanReply, 'STYLE_SAMPLE') });
+      const exprStatus = parseExpressionLog(repoPath, targetBook);
+      const learningSummary = { userEditCount: userEdits.count, fixesLogged, insightsAdded: styleRes.insightsAdded, sampleAdded: styleRes.sampleAdded, expressionTotal: exprStatus.total, needsDistill: exprStatus.needsDistill };
+      const suggestedTitles = parseJsonArrayTag(cleanReply, 'TITLE_SUGGESTIONS').map((t) => String(t || '').replace(/^[\d\-–—.\s《》]+/, '').replace(/[《》]+$/g, '').trim()).filter((t) => t.length >= 2 && t.length <= 28).slice(0, 4);
+
+      if (isPass) {
+        const rawMemoryUpdate = parseJsonObjectTag(cleanReply, 'MEMORY_UPDATE');
+        if (rawMemoryUpdate) learningSummary.memoryUpdated = mergeMemoryUpdate(repoPath, targetBook, targetChapter, rawMemoryUpdate).updated;
+        if (deferFinalize) {
+          appendChat(targetBook, 'antigravity', makeMsg('assistant', cleanReply, { kind: 'verdict_pass_pending_title', engine: 'gemini_web', nextSeq: nextSeq.padded, suggestedTitles, learningSummary }));
+          broadcast('review-ready-to-finalize', { book: targetBook, chapterKey: targetChapter, savedRelPath, content: normalizedUser, nextSeq: nextSeq.padded, suggestedTitles, defaultFilename: targetFinalFilename || `${nextSeq.padded}.md`, alsoExportDesktop: shouldExportDesktop, learningSummary });
+          activeRun = null;
+          setStatus({ running: false, stage: 'done', message: `终审通过！请选择或确认章名后入库 ${nextSeq.padded}`, book: targetBook, chapterKey: targetChapter });
+          return { ok: true, kind: 'verify', verdict: 'PASS', deferred: true };
+        }
+        const fin = finalizeChapter({ repoPath, desktopExportDir: state.desktopExportDir, slug: targetBook, sourceRelPath: savedRelPath, targetFilename: finalName, contentOverride: normalizedUser, stripLeadingTitle: true, alsoExportDesktop: shouldExportDesktop, overwriteDesktop: false });
+        appendChat(targetBook, 'antigravity', makeMsg('assistant', cleanReply, { kind: 'verdict_pass', engine: 'gemini_web', finalRelPath: fin.needsOverwriteConfirm ? '' : fin.finalRelPath, suggestedTitles, learningSummary }));
+        if (!fin.needsOverwriteConfirm) broadcast('review-passed', { book: targetBook, chapterKey: targetChapter, finalRelPath: fin.finalRelPath, exportedPath: fin.exportedPath, cjkChars: fin.cjkChars, content: normalizedUser, learningSummary });
+        activeRun = null;
+        setStatus({ running: false, stage: 'done', message: `终审通过，已落入 ${finalName}`, book: targetBook, chapterKey: targetChapter });
+        return { ok: true, kind: 'verify', verdict: 'PASS', finalized: fin };
+      }
+
+      const revisedText = patched.appliedCount > 0 ? patched.patchedText : normalizedUser;
+      const diff = enrichHunksWithNotes(diffParagraphs(normalizedUser, revisedText), patched.editNotes);
+      appendChat(targetBook, 'antigravity', makeMsg('assistant', cleanReply, { kind: 'verdict_fix', engine: 'gemini_web', editCount: diff.summary.modified + diff.summary.added + diff.summary.removed, learningSummary }));
+      broadcast('review-revisions', { book: targetBook, chapterKey: targetChapter, savedRelPath, targetFinalFilename: finalName, userContent: normalizedUser, revisedText, diff, prescan: scan, learningSummary });
+      activeRun = null;
+      setStatus({ running: false, stage: 'done', message: `发现 ${diff.summary.modified + diff.summary.added + diff.summary.removed} 处客观修改，已在编辑区高亮等待你确认`, book: targetBook, chapterKey: targetChapter });
+      return { ok: true, kind: 'verify', verdict: 'NEEDS_FIX', diff };
+    }
+
+    appendChat(targetBook, 'antigravity', makeMsg('assistant', cleanReply, { kind: pending.kind || 'direct', engine: 'gemini_web' }));
+    activeRun = null;
+    setStatus({ running: false, stage: 'done', message: '编审网页已确认回复', book: targetBook, chapterKey: targetChapter });
+    return { ok: true, kind: pending.kind, text: cleanReply };
+  }
+
+  async function previewHandoff({
+    book,
+    chapterKey = '',
+    fromEngine = '',
+    toEngine = 'gemini_web',
+    webTranscript = null,
+    editorContext = null,
+  }) {
+    const state = loadState();
+    const targetBook = book || state.activeBook;
+    const agInfo = getActiveSessionInfo(targetBook, 'antigravity');
+    const result = await generateHandoffBrief({
+      repoPath: state.repoPath,
+      book: targetBook,
+      chapterKey,
+      fromEngine: fromEngine || state.editorEngine || 'antigravity',
+      toEngine,
+      recentMessages: agInfo.messages || [],
+      webTranscript,
+      editorContext,
+      interruptedTask: lastInterruptedTask,
+      deepseekConfig: getDeepseekConfig(state),
+      callDeepseek: deepseekRunner,
+    });
+    return { ok: true, ...result };
+  }
+
+  async function executeHandoff({
+    book,
+    chapterKey = '',
+    fromEngine = '',
+    targetEngine = 'gemini_web',
+    webTranscript = null,
+    editorContext = null,
+    customBrief = '',
+    openFreshWebChat = true,
+    resumeInterrupted = true,
+  }) {
+    const state = loadState();
+    const targetBook = book || state.activeBook;
+    const prevEngine = fromEngine || state.editorEngine || 'antigravity';
+    let briefResult;
+
+    if (customBrief && customBrief.trim()) {
+      briefResult = { brief: customBrief.trim(), usedDeepseek: true, charCount: customBrief.trim().length, createdAt: new Date().toISOString() };
+    } else {
+      const agInfo = getActiveSessionInfo(targetBook, 'antigravity');
+      briefResult = await generateHandoffBrief({
+        repoPath: state.repoPath,
+        book: targetBook,
+        chapterKey,
+        fromEngine: prevEngine,
+        toEngine: targetEngine,
+        recentMessages: agInfo.messages || [],
+        webTranscript,
+        editorContext,
+        interruptedTask: lastInterruptedTask,
+        deepseekConfig: getDeepseekConfig(state),
+        callDeepseek: deepseekRunner,
+      });
+    }
+
+    try {
+      saveBookFile(state.repoPath, targetBook, '.handoff_latest.md', `${briefResult.brief}\n`, { normalize: false });
+    } catch {
+      // ignore if book dir is read-only
+    }
+
+    updateState((s) => ({ ...s, editorEngine: targetEngine }));
+
+    let bookTitle = targetBook;
+    try {
+      const cfg = readBookConfig(state.repoPath, targetBook);
+      if (cfg?.title) bookTitle = cfg.title;
+    } catch {
+      // ignore
+    }
+
+    appendChat(
+      targetBook,
+      'antigravity',
+      makeMsg('assistant', `【无缝交接总结 · ${prevEngine} → ${targetEngine}】\n\n${briefResult.brief}`, {
+        kind: 'handoff',
+        fromEngine: prevEngine,
+        toEngine: targetEngine,
+        usedDeepseek: briefResult.usedDeepseek,
+      })
+    );
+
+    const taskToResume = resumeInterrupted && lastInterruptedTask && lastInterruptedTask.book === targetBook
+      ? lastInterruptedTask
+      : null;
+
+    if (targetEngine === 'gemini_web') {
+      if (taskToResume) {
+        lastInterruptedTask = null;
+        pendingEditorWebBrief = briefResult.brief;
+        if (taskToResume.kind === 'audit_draft' && taskToResume.draftText) {
+          continueFromGeminiDraft({
+            book: targetBook,
+            chapterKey: taskToResume.chapterKey,
+            draftText: taskToResume.draftText,
+            abortController: new AbortController(),
+            prevRawRelPath: taskToResume.prevRawRelPath || null,
+          }).catch(() => {});
+          return { ok: true, ...briefResult, targetEngine, resumed: true, resumedKind: taskToResume.kind };
+        }
+        if (taskToResume.kind === 'start_relay' && taskToResume.args) {
+          startDraftRelay(taskToResume.args).catch(() => {});
+          return { ok: true, ...briefResult, targetEngine, resumed: true, resumedKind: taskToResume.kind };
+        }
+      }
+
+      const onboarding = buildEditorWebOnboardingPrompt({ brief: briefResult.brief, bookTitle });
+      activeRun = { id: `ho_${Date.now()}`, abortController: new AbortController(), book: targetBook, chapterKey, editorWebPending: { kind: 'handoff', book: targetBook, chapterKey, prompt: onboarding } };
+      broadcast('editor-web-fill', {
+        prompt: onboarding,
+        autoSend: Boolean(state.autoRelay),
+        openFreshChat: Boolean(openFreshWebChat),
+        kind: 'handoff',
+      });
+      setStatus({
+        running: false,
+        stage: 'waiting_editor_web',
+        message: '已生成交接总结并填入 Gemini 编审网页，确认接管后即可继续写作',
+        book: targetBook,
+        chapterKey,
+      });
+      return { ok: true, ...briefResult, targetEngine, resumed: false };
+    }
+
+    // Carryover into DeepSeek or Antigravity
+    updateBookDialogs(targetBook, (bd) => {
+      const dlg = bd.antigravity.find((x) => x.id === bd.activeAntigravityId) || bd.antigravity[0];
+      dlg.carryoverContext = briefResult.brief;
+      dlg.carryoverInjected = false;
+      dlg.updatedAt = new Date().toISOString();
+      return bd;
+    });
+
+    if (taskToResume && targetEngine === 'deepseek') {
+      lastInterruptedTask = null;
+      if (taskToResume.kind === 'audit_draft' && taskToResume.draftText) {
+        continueFromGeminiDraft({
+          book: targetBook,
+          chapterKey: taskToResume.chapterKey,
+          draftText: taskToResume.draftText,
+          abortController: new AbortController(),
+          prevRawRelPath: taskToResume.prevRawRelPath || null,
+        }).catch(() => {});
+        return { ok: true, ...briefResult, targetEngine, resumed: true, resumedKind: taskToResume.kind };
+      }
+      if (taskToResume.kind === 'start_relay' && taskToResume.args) {
+        startDraftRelay(taskToResume.args).catch(() => {});
+        return { ok: true, ...briefResult, targetEngine, resumed: true, resumedKind: taskToResume.kind };
+      }
+    }
+
+    setStatus({
+      running: false,
+      stage: 'done',
+      message: `已无缝切换编审引擎至 ${targetEngine}（交接总结已注入上下文）`,
+      book: targetBook,
+      chapterKey,
+    });
+    return { ok: true, ...briefResult, targetEngine, resumed: false };
+  }
+
   return {
     getStatus,
+    getInterruptedTask,
     abortRun,
     startDraftRelay,
     resumeWithGeminiDraft,
+    resumeFromEditorWeb,
     submitUserReview,
     sendDirectChat,
     analyzeEditImpact,
     generateStoryBiblePatch,
     distillExpressionLog,
+    previewHandoff,
+    executeHandoff,
   };
 }

@@ -96,6 +96,13 @@ export function createDefaultState() {
     orchestratorPlanner: '',
     orchestratorExecutor: '',
     directFileEdit: true,
+    editorEngine: 'antigravity', // antigravity | deepseek | gemini_web
+    deepseekApiKey: '',
+    deepseekBaseUrl: 'https://api.deepseek.com',
+    deepseekModel: 'deepseek-chat',
+    autoHandoffOnQuota: true,
+    quotaFallbackTarget: 'gemini_web', // gemini_web | deepseek
+    localPromptAssembly: false,
     geminiMode: 'agy_clean', // agy_clean | api | web
     geminiAgyModel: 'gemini-4-neon-high',
     geminiApiKey: '',
@@ -146,6 +153,13 @@ function readRawState() {
       orchestratorPlanner: typeof parsed.orchestratorPlanner === 'string' ? parsed.orchestratorPlanner : '',
       orchestratorExecutor: typeof parsed.orchestratorExecutor === 'string' ? parsed.orchestratorExecutor : '',
       directFileEdit: parsed.directFileEdit !== false,
+      editorEngine: ['antigravity', 'deepseek', 'gemini_web'].includes(parsed.editorEngine) ? parsed.editorEngine : def.editorEngine,
+      deepseekApiKey: typeof parsed.deepseekApiKey === 'string' ? parsed.deepseekApiKey : '',
+      deepseekBaseUrl: typeof parsed.deepseekBaseUrl === 'string' && parsed.deepseekBaseUrl.trim() ? parsed.deepseekBaseUrl.trim() : def.deepseekBaseUrl,
+      deepseekModel: typeof parsed.deepseekModel === 'string' && parsed.deepseekModel.trim() ? parsed.deepseekModel.trim() : def.deepseekModel,
+      autoHandoffOnQuota: parsed.autoHandoffOnQuota !== false,
+      quotaFallbackTarget: ['gemini_web', 'deepseek'].includes(parsed.quotaFallbackTarget) ? parsed.quotaFallbackTarget : def.quotaFallbackTarget,
+      localPromptAssembly: Boolean(parsed.localPromptAssembly),
       sidebarPrefs: {
         showReferences: parsed.sidebarPrefs?.showReferences ?? def.sidebarPrefs.showReferences,
         refs: {
@@ -449,6 +463,13 @@ export function sanitizeStateForPublic(state) {
     orchestratorPlanner: state.orchestratorPlanner || '',
     orchestratorExecutor: state.orchestratorExecutor || '',
     directFileEdit: state.directFileEdit !== false,
+    editorEngine: ['antigravity', 'deepseek', 'gemini_web'].includes(state.editorEngine) ? state.editorEngine : 'antigravity',
+    deepseekBaseUrl: state.deepseekBaseUrl || 'https://api.deepseek.com',
+    deepseekModel: state.deepseekModel || 'deepseek-chat',
+    hasDeepseekApiKey: Boolean(state.deepseekApiKey && state.deepseekApiKey.trim().length > 0),
+    autoHandoffOnQuota: state.autoHandoffOnQuota !== false,
+    quotaFallbackTarget: ['gemini_web', 'deepseek'].includes(state.quotaFallbackTarget) ? state.quotaFallbackTarget : 'gemini_web',
+    localPromptAssembly: Boolean(state.localPromptAssembly),
     geminiMode: state.geminiMode || (state.geminiApiKey ? 'api' : 'agy_clean'),
     geminiAgyModel: state.geminiAgyModel || 'gemini-4-neon-high',
     geminiModel: state.geminiModel || 'gemini-2.5-pro',

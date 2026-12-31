@@ -149,6 +149,15 @@ export function SettingsModal({ state, agyStatus, bridge, onClose, onSaved, onTo
   const [autoRelay, setAutoRelay] = useState(state.autoRelay !== false);
   const [directFileEdit, setDirectFileEdit] = useState(state.directFileEdit !== false);
   const [quotaMode, setQuotaMode] = useState<'mode1' | 'mode2'>(state.quotaMode || 'mode1');
+  const [editorEngine, setEditorEngine] = useState<'antigravity' | 'deepseek' | 'gemini_web'>(state.editorEngine || 'antigravity');
+  const [deepseekApiKey, setDeepseekApiKey] = useState('');
+  const [clearDeepseekKey, setClearDeepseekKey] = useState(false);
+  const [deepseekBaseUrl, setDeepseekBaseUrl] = useState(state.deepseekBaseUrl || 'https://api.deepseek.com');
+  const [deepseekModel, setDeepseekModel] = useState(state.deepseekModel || 'deepseek-chat');
+  const [autoHandoffOnQuota, setAutoHandoffOnQuota] = useState(state.autoHandoffOnQuota !== false);
+  const [quotaFallbackTarget, setQuotaFallbackTarget] = useState<'gemini_web' | 'deepseek'>(state.quotaFallbackTarget === 'deepseek' ? 'deepseek' : 'gemini_web');
+  const [localPromptAssembly, setLocalPromptAssembly] = useState(Boolean(state.localPromptAssembly));
+  const [testingDeepseek, setTestingDeepseek] = useState(false);
 
   const [theme, setTheme] = useState<'light' | 'dark'>(state.theme || 'light');
   const [accentPreset, setAccentPreset] = useState<string>(state.accentPreset || 'apple_blue');
@@ -221,6 +230,12 @@ export function SettingsModal({ state, agyStatus, bridge, onClose, onSaved, onTo
         autoRelay,
         directFileEdit,
         quotaMode,
+        editorEngine,
+        deepseekBaseUrl: deepseekBaseUrl.trim() || 'https://api.deepseek.com',
+        deepseekModel: deepseekModel.trim() || 'deepseek-chat',
+        autoHandoffOnQuota,
+        quotaFallbackTarget,
+        localPromptAssembly,
         theme,
         accentPreset,
         accentCustomHex,
@@ -243,6 +258,8 @@ export function SettingsModal({ state, agyStatus, bridge, onClose, onSaved, onTo
       };
       if (clearKey) payload.geminiApiKey = '';
       else if (geminiApiKey.trim()) payload.geminiApiKey = geminiApiKey.trim();
+      if (clearDeepseekKey) payload.deepseekApiKey = '';
+      else if (deepseekApiKey.trim()) payload.deepseekApiKey = deepseekApiKey.trim();
 
       await studio.updateSettings(payload);
       await studio.applyGeminiProxy({ mode: webProxyMode, proxyUrl: webProxyUrl.trim() || 'http://127.0.0.1:7890' }).catch(() => {});
@@ -439,6 +456,107 @@ export function SettingsModal({ state, agyStatus, bridge, onClose, onSaved, onTo
                         </div>
                       )}
                     </div>
+                  </div>
+                </div>
+
+                {/* Editor Engine & DeepSeek Seamless Handoff */}
+                <div className="card">
+                  <div className="card-title">
+                    <span>编审备用引擎 &amp; DeepSeek 无缝交接</span>
+                    <span className={`badge ${state.hasDeepseekApiKey ? 'badge-ok' : 'badge-muted'}`}>
+                      {state.hasDeepseekApiKey ? 'DeepSeek 已配置' : '未配置 DeepSeek'}
+                    </span>
+                  </div>
+                  <div className="form-grid" style={{ marginBottom: 10 }}>
+                    <div>
+                      <label className="field-label">当前编审引擎</label>
+                      <select
+                        className="select"
+                        value={editorEngine}
+                        onChange={(e) => setEditorEngine(e.target.value as 'antigravity' | 'deepseek' | 'gemini_web')}
+                      >
+                        <option value="antigravity">反重力 CLI（主引擎）</option>
+                        <option value="gemini_web">Gemini 网页编审窗（双网页·0额度）</option>
+                        <option value="deepseek">DeepSeek API（全自动接管）</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="field-label">额度耗尽默认切换至</label>
+                      <select
+                        className="select"
+                        value={quotaFallbackTarget}
+                        onChange={(e) => setQuotaFallbackTarget(e.target.value as 'gemini_web' | 'deepseek')}
+                      >
+                        <option value="gemini_web">Gemini 网页编审窗（配 DeepSeek 总结）</option>
+                        <option value="deepseek">DeepSeek API 直接接管</option>
+                      </select>
+                    </div>
+                  </div>
+                  <div className="form-grid" style={{ marginBottom: 8 }}>
+                    <div>
+                      <label className="field-label">DeepSeek API Key {state.hasDeepseekApiKey ? `（已存 ${state.deepseekApiKeyMasked || ''}）` : ''}</label>
+                      <div style={{ display: 'flex', gap: 6 }}>
+                        <input
+                          className="input"
+                          type="password"
+                          placeholder="sk-...（留空保持不变）"
+                          value={deepseekApiKey}
+                          onChange={(e) => setDeepseekApiKey(e.target.value)}
+                        />
+                        <button
+                          className="btn btn-sm"
+                          disabled={testingDeepseek}
+                          onClick={async () => {
+                            setTestingDeepseek(true);
+                            try {
+                              const res = await studio.testDeepseek({
+                                apiKey: deepseekApiKey.trim() || undefined,
+                                baseUrl: deepseekBaseUrl.trim(),
+                                model: deepseekModel.trim(),
+                              });
+                              onToast(res.ok ? `DeepSeek 连接成功（${res.latencyMs}ms · ${res.model}）` : `连接失败：${res.error}`);
+                            } catch (err) {
+                              onToast(`连接失败：${(err as Error).message}`);
+                            } finally {
+                              setTestingDeepseek(false);
+                            }
+                          }}
+                        >
+                          {testingDeepseek ? '测试中…' : '测试'}
+                        </button>
+                      </div>
+                      {state.hasDeepseekApiKey && (
+                        <label style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 11, marginTop: 4 }}>
+                          <input type="checkbox" checked={clearDeepseekKey} onChange={(e) => setClearDeepseekKey(e.target.checked)} />
+                          清除已保存 Key
+                        </label>
+                      )}
+                    </div>
+                    <div>
+                      <label className="field-label">DeepSeek 模型</label>
+                      <select
+                        className="select"
+                        value={deepseekModel}
+                        onChange={(e) => setDeepseekModel(e.target.value)}
+                      >
+                        <option value="deepseek-chat">deepseek-chat（推荐·快且便宜）</option>
+                        <option value="deepseek-reasoner">deepseek-reasoner（深度推理）</option>
+                      </select>
+                    </div>
+                  </div>
+                  <div style={{ marginBottom: 8 }}>
+                    <label className="field-label">Base URL（兼容任意 OpenAI 格式接口）</label>
+                    <input className="input" value={deepseekBaseUrl} onChange={(e) => setDeepseekBaseUrl(e.target.value)} />
+                  </div>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                    <label style={{ display: 'flex', alignItems: 'center', gap: 7, fontSize: 12, cursor: 'pointer' }}>
+                      <input type="checkbox" checked={autoHandoffOnQuota} onChange={(e) => setAutoHandoffOnQuota(e.target.checked)} />
+                      <span>反重力额度耗尽时自动调用 DeepSeek 总结并无缝接管</span>
+                    </label>
+                    <label style={{ display: 'flex', alignItems: 'center', gap: 7, fontSize: 12, cursor: 'pointer' }}>
+                      <input type="checkbox" checked={localPromptAssembly} onChange={(e) => setLocalPromptAssembly(e.target.checked)} />
+                      <span>默认使用本地五胶囊直装 Prompt（0 额度，省反重力配额）</span>
+                    </label>
                   </div>
                 </div>
 

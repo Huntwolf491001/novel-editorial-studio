@@ -17,16 +17,20 @@ import type {
   CocreateFinalizeResult,
   DialogItem,
   EditorContextPayload,
+  EditorEngine,
   ExpressionLogData,
   ExternalDialogPreview,
   ExternalDialogRef,
   GeminiNetDiag,
+  HandoffExecuteResult,
+  HandoffPreviewResult,
   ImportExecuteResult,
   ImportPreviewItem,
   KbDocEntry,
   KnowledgeBaseMeta,
   NotebookExportResult,
   PrescanResult,
+  QuotaExhaustedEvent,
   RelayStatus,
   ReviewReadyToFinalize,
   ReviewSession,
@@ -62,6 +66,9 @@ export interface StudioEvents {
   onGeminiWebResponse?: (info: { text: string }) => void;
   onGeminiWebNavigate?: (info: { url: string; title?: string; dialogId?: string }) => void;
   onGeminiWebFill?: (info: { prompt: string; autoSend?: boolean; cleanChat?: boolean }) => void;
+  onEditorWebFill?: (info: { prompt: string; autoSend?: boolean; openFreshChat?: boolean; kind?: string }) => void;
+  onEditorWebNavigate?: (info: { url: string; title?: string; dialogId?: string }) => void;
+  onAgyQuotaExhausted?: (info: QuotaExhaustedEvent) => void;
   onDistillRecommended?: (info: { book: string; total: number }) => void;
 }
 
@@ -130,6 +137,9 @@ class StudioTransport {
       bind('gemini-web-response', (d) => this.listeners.onGeminiWebResponse?.(d));
       bind('gemini-web-navigate', (d) => this.listeners.onGeminiWebNavigate?.(d));
       bind('gemini-web-fill', (d) => this.listeners.onGeminiWebFill?.(d));
+      bind('editor-web-fill', (d) => this.listeners.onEditorWebFill?.(d));
+      bind('editor-web-navigate', (d) => this.listeners.onEditorWebNavigate?.(d));
+      bind('agy-quota-exhausted', (d) => this.listeners.onAgyQuotaExhausted?.(d));
       bind('distill-recommended', (d) => this.listeners.onDistillRecommended?.(d));
     } catch {
       // ignore
@@ -539,6 +549,48 @@ class StudioTransport {
       return { ok: true, mcpForwarded: true };
     }
     return this.callHttp('/api/relay/review', { method: 'POST', body: JSON.stringify(payload) });
+  }
+
+  async resumeEditorWeb(payload: { book: string; chapterKey?: string; text: string }) {
+    return this.callHttp('/api/relay/resume-editor-web', { method: 'POST', body: JSON.stringify(payload) });
+  }
+
+  async testDeepseek(payload: { apiKey?: string; baseUrl?: string; model?: string }) {
+    return this.callHttp<{ ok: boolean; model?: string; latencyMs?: number; reply?: string; error?: string }>('/api/deepseek/test', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  }
+
+  async previewHandoff(payload: {
+    book: string;
+    chapterKey?: string;
+    fromEngine?: EditorEngine;
+    targetEngine: EditorEngine;
+    webTranscript?: { role: 'user' | 'assistant'; text: string }[] | null;
+    editorContext?: EditorContextPayload | null;
+  }) {
+    return this.callHttp<HandoffPreviewResult>('/api/handoff/preview', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  }
+
+  async executeHandoff(payload: {
+    book: string;
+    chapterKey?: string;
+    fromEngine?: EditorEngine;
+    targetEngine: EditorEngine;
+    webTranscript?: { role: 'user' | 'assistant'; text: string }[] | null;
+    editorContext?: EditorContextPayload | null;
+    customBrief?: string;
+    openFreshWebChat?: boolean;
+    resumeInterrupted?: boolean;
+  }) {
+    return this.callHttp<HandoffExecuteResult>('/api/handoff/execute', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
   }
 
   async abortRelay() {
