@@ -127,6 +127,8 @@ button { cursor: pointer; }
   min-height: 0;
   display: flex;
   overflow: hidden;
+  position: relative;
+  z-index: 1;
 }
 
 /* Left Chapter Sidebar */
@@ -1771,6 +1773,8 @@ button { cursor: pointer; }
 /* Glassy Topbar & Menubar */
 .topbar {
   height: 44px;
+  position: relative;
+  z-index: 300;
   background: color-mix(in srgb, var(--bg-panel) 84%, transparent);
   backdrop-filter: blur(22px) saturate(170%);
   -webkit-backdrop-filter: blur(22px) saturate(170%);
@@ -1817,7 +1821,7 @@ button { cursor: pointer; }
   min-width: 232px;
   padding: 6px;
   border-radius: 11px;
-  background: color-mix(in srgb, var(--bg-elevated) 92%, transparent);
+  background: color-mix(in srgb, var(--bg-elevated) 98%, transparent);
   backdrop-filter: blur(24px) saturate(180%);
   -webkit-backdrop-filter: blur(24px) saturate(180%);
   border: 1px solid var(--border-strong);
@@ -1998,6 +2002,8 @@ button { cursor: pointer; }
 }
 
 .editor-bar {
+  position: relative;
+  z-index: 40;
   background: color-mix(in srgb, var(--bg-canvas) 90%, transparent);
   backdrop-filter: blur(16px);
   -webkit-backdrop-filter: blur(16px);
