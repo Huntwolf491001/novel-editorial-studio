@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Save, Sparkles, X } from 'lucide-react';
 import type { BookFileEntry, ExpressionLogData } from '../types/studio';
 import { studio } from '../lib/transport';
+import { MarkdownViewer } from './MarkdownViewer';
 
 interface RefSplitDrawerProps {
   book: string;
@@ -36,6 +37,12 @@ export function RefSplitDrawer({
   const [saving, setSaving] = useState(false);
   const [distilling, setDistilling] = useState(false);
   const [distilledRules, setDistilledRules] = useState('');
+  const isMarkdownDoc = /\.md$/i.test(activeDocRelPath);
+  const [viewMode, setViewMode] = useState<'preview' | 'edit'>(isMarkdownDoc ? 'preview' : 'edit');
+
+  useEffect(() => {
+    setViewMode(/\.md$/i.test(activeDocRelPath) ? 'preview' : 'edit');
+  }, [activeDocRelPath]);
 
   useEffect(() => {
     if (!book || !activeDocRelPath) return;
@@ -107,7 +114,17 @@ export function RefSplitDrawer({
             </button>
           ))}
         </div>
-        <div style={{ display: 'flex', gap: 4, flexShrink: 0 }}>
+        <div style={{ display: 'flex', gap: 4, flexShrink: 0, alignItems: 'center' }}>
+          {isMarkdownDoc && (
+            <div className="effort-pills">
+              <button className={`effort-pill ${viewMode === 'preview' ? 'active' : ''}`} onClick={() => setViewMode('preview')}>
+                阅读
+              </button>
+              <button className={`effort-pill ${viewMode === 'edit' ? 'active' : ''}`} onClick={() => setViewMode('edit')}>
+                编辑
+              </button>
+            </div>
+          )}
           <button className="btn btn-sm btn-primary" disabled={!dirty || saving} onClick={handleSave}>
             <Save size={12} /> {dirty ? '保存*' : '已存'}
           </button>
@@ -150,6 +167,10 @@ export function RefSplitDrawer({
 
       {loading ? (
         <div style={{ padding: 18, color: 'var(--text-muted)' }}>读取中…</div>
+      ) : isMarkdownDoc && viewMode === 'preview' ? (
+        <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', background: 'var(--bg-elevated)' }}>
+          <MarkdownViewer content={content} />
+        </div>
       ) : (
         <textarea
           className="ref-split-textarea"

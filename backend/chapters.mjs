@@ -120,6 +120,34 @@ export function buildChapterTree(files, chapterLinksForBook = {}) {
   return [...draftBanners, ...finalBanners];
 }
 
+export function computeNextChapterKey(files) {
+  let maxNum = 0;
+  const all = [...(files?.finals || []), ...(files?.drafts || [])];
+  for (const f of all) {
+    const key = String(f?.chapterKey || deriveChapterKey(f?.name || ''));
+    const m = key.match(/^ch(\d{1,4})(?:_[a-z])?$/i);
+    if (m) {
+      const n = Number(m[1]);
+      if (Number.isFinite(n) && n > maxNum) maxNum = n;
+    }
+  }
+  const num = maxNum + 1;
+  return {
+    num,
+    padded: String(num).padStart(3, '0'),
+    chapterKey: `ch${String(num).padStart(2, '0')}`,
+    label: `第 ${num} 章`,
+  };
+}
+
+export function formatDraftVersionLabel(filename) {
+  const lower = String(filename || '').toLowerCase();
+  if (lower.includes('_raw')) return '初稿 (raw)';
+  const mv = lower.match(/_v(\d+)/);
+  if (mv) return `第 ${mv[1]} 稿 (v${mv[1]})`;
+  return String(filename || '').replace(/\.(md|txt)$/i, '');
+}
+
 export function getNextDraftVersionPath(files, chapterKey, suffix = '') {
   const existing = (files?.drafts || []).filter(
     (d) => (d.chapterKey || deriveChapterKey(d.name)) === chapterKey

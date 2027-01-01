@@ -88,11 +88,15 @@ interface RightAiDockProps {
   onToggleAutoRelay: () => void;
   onStartRelay: (opts: {
     userRequest: string;
+    autoNewChapter?: boolean;
     cleanChat: boolean;
     templateMode: string;
     quotaMode: 'mode1' | 'mode2';
     selectedCharacterIds: string[];
   }) => void;
+  onConfirmPrompt?: (opts: { chapterKey: string; writerPrompt: string; cleanChat: boolean }) => void;
+  nextChapterInfo?: { num: number; chapterKey: string; label: string } | null;
+  activeIsDraft?: boolean;
   onSendDirect: (lane: 'antigravity' | 'gemini', msg: string) => void;
   onResumeWebGemini: (text: string) => void;
   onRequestPasteGemini: () => void;
@@ -115,7 +119,7 @@ interface RightAiDockProps {
   onToast: (msg: string) => void;
   forceTab?: 'antigravity' | 'gemini' | null;
   onClearForceTab?: () => void;
-  pendingWebFill?: { prompt: string; autoSend?: boolean; at: number } | null;
+  pendingWebFill?: { prompt: string; autoSend?: boolean; cleanChat?: boolean; at: number } | null;
   onClearPendingWebFill?: () => void;
 }
 
@@ -155,6 +159,9 @@ export const RightAiDock = forwardRef<RightAiDockHandle, RightAiDockProps>(funct
     onChangeGeminiMode,
     onToggleAutoRelay,
     onStartRelay,
+    onConfirmPrompt,
+    nextChapterInfo,
+    activeIsDraft = false,
     onSendDirect,
     onResumeWebGemini,
     onRequestPasteGemini,
@@ -184,6 +191,24 @@ export const RightAiDock = forwardRef<RightAiDockHandle, RightAiDockProps>(funct
 ) {
   const [tab, setTab] = useState<'antigravity' | 'gemini'>('antigravity');
   const [input, setInput] = useState('');
+  const [composerMode, setComposerMode] = useState<'chat' | 'draft'>(activeIsDraft ? 'chat' : 'draft');
+  const [draftTarget, setDraftTarget] = useState<'next' | 'current'>(activeIsDraft ? 'current' : 'next');
+  const [confirmPromptDraft, setConfirmPromptDraft] = useState('');
+  const autoRelayRef = useRef(autoRelay);
+  autoRelayRef.current = autoRelay;
+
+  useEffect(() => {
+    if (relayStatus.stage === 'waiting_prompt_confirm' && relayStatus.pendingPromptConfirm?.writerPrompt) {
+      setConfirmPromptDraft(relayStatus.pendingPromptConfirm.writerPrompt);
+    }
+  }, [relayStatus.stage, relayStatus.pendingPromptConfirm?.writerPrompt]);
+
+  useEffect(() => {
+    if (!autoRelay || relayStatus.stage === 'idle' || relayStatus.stage === 'done' || relayStatus.stage === 'error') {
+      stopWebCompletionWatch();
+      stopEditorWebCompletionWatch();
+    }
+  }, [autoRelay, relayStatus.stage]);
   const [showCapsule, setShowCapsule] = useState(false);
   const [templateMode, setTemplateMode] = useState('auto');
   const [localQuota, setLocalQuota] = useState<'mode1' | 'mode2'>(quotaMode);
@@ -268,6 +293,10 @@ export const RightAiDock = forwardRef<RightAiDockHandle, RightAiDockProps>(funct
     let sawNewReply = false;
 
     editorWatchTimerRef.current = window.setInterval(async () => {
+      if (!autoRelayRef.current) {
+        stopEditorWebCompletionWatch();
+        return;
+      }
       ticks++;
       if (ticks > 200) {
         stopEditorWebCompletionWatch();
@@ -330,6 +359,10 @@ export const RightAiDock = forwardRef<RightAiDockHandle, RightAiDockProps>(funct
     let sawNewReply = false;
 
     webWatchTimerRef.current = window.setInterval(async () => {
+      if (!autoRelayRef.current) {
+        stopWebCompletionWatch();
+        return;
+      }
       ticks++;
       if (ticks > 200) {
         stopWebCompletionWatch();
@@ -361,9 +394,10 @@ export const RightAiDock = forwardRef<RightAiDockHandle, RightAiDockProps>(funct
         stableTicks = 0;
       }
 
-      if ((state.hasDoneActions && stableTicks >= 2) || stableTicks >= 3) {
+      if ((state.hasDoneActions && stableTicks >= 2) || stableTicks >= 6) {
         stopWebCompletionWatch();
-        onToast('Gemini 网页版已生成完毕，正在自动转回反重力审查…');
+        const cjkCount = (text.match(/[\u4e00-\u9fff]/g) || []).length;
+        onToast(`Gemini 网页版已生成完毕（约 ${cjkCount} 字），正在自动转回审查…`);
         onResumeWebGemini(text);
       }
     }, 1500);
@@ -511,7 +545,6 @@ export const RightAiDock = forwardRef<RightAiDockHandle, RightAiDockProps>(funct
     },
   }));
 
-  // Handle incoming SSE gemini-web-fill events (auto-fill -> auto-send -> auto-watch -> auto-grab!)
   useEffect(() => {
     if (!pendingWebFill?.prompt) return;
     setTab('gemini');
@@ -520,17 +553,31 @@ export const RightAiDock = forwardRef<RightAiDockHandle, RightAiDockProps>(funct
       if (lastAutoFilledRef.current !== key) {
         lastAutoFilledRef.current = key;
         const shouldAutoSend = Boolean(pendingWebFill.autoSend);
-        setTimeout(async () => {
+        const shouldClean = Boolean(pendingWebFill.cleanChat);
+        const runWriterFill = async () => {
+          if (shouldClean && webviewRef.current?.loadURL) {
+            const curUrl = String(webviewRef.current.getURL?.() || '');
+            if (!/^https:\/\/gemini\.google\.com\/app\/?$/i.test(curUrl.split('?')[0].split('#')[0])) {
+              setWebviewUrl('https://gemini.google.com/app');
+              await webviewRef.current.loadURL('https://gemini.google.com/app').catch(() => {});
+            }
+          }
+          const ready = await waitForWebviewInputReady(webviewRef, 15000);
+          if (!ready) {
+            await studio.copyText(pendingWebFill.prompt);
+            onToast('Gemini 网页输入框尚未就绪，Prompt 已复制到剪贴板');
+            return;
+          }
           const snap = webviewRef.current?.executeJavaScript
             ? await webviewRef.current.executeJavaScript(buildInspectWebGenerationScript()).catch(() => null)
             : null;
           const baseCount = Number(snap?.responseCount || 0);
           const baseText = String(snap?.latestText || '').trim();
           const res = await fillPromptInWebview(pendingWebFill.prompt, shouldAutoSend);
-          if (res.sent && autoRelay) {
+          if (res.sent && autoRelayRef.current) {
             onToast('已自动发送到 Gemini 网页版，生成完成后将自动回传审查');
             startWebCompletionWatch(baseCount, baseText);
-          } else if (res.ok && shouldAutoSend) {
+          } else if (res.ok && shouldAutoSend && autoRelayRef.current) {
             onToast('已填入输入框，未检测到发送键，请点发送（发后会自动抓取回传）');
             startWebCompletionWatch(baseCount, baseText);
           } else if (res.ok) {
@@ -538,7 +585,8 @@ export const RightAiDock = forwardRef<RightAiDockHandle, RightAiDockProps>(funct
           } else {
             onToast('未找到输入框，已复制到剪贴板');
           }
-        }, 350);
+        };
+        setTimeout(runWriterFill, 350);
       }
     }
     onClearPendingWebFill?.();
@@ -668,6 +716,7 @@ export const RightAiDock = forwardRef<RightAiDockHandle, RightAiDockProps>(funct
     if (!trimmed) return;
     onStartRelay({
       userRequest: trimmed,
+      autoNewChapter: draftTarget === 'next' || !activeIsDraft,
       cleanChat: Boolean(defaultCleanChat),
       templateMode,
       quotaMode: localQuota,
@@ -1280,9 +1329,48 @@ export const RightAiDock = forwardRef<RightAiDockHandle, RightAiDockProps>(funct
           {streaming && (
             <div className="chat-bubble assistant" style={{ borderColor: 'var(--accent)' }}>
               <div className="chat-bubble-head">
-                <span>{tab === 'antigravity' ? '反重力正在生成…' : 'Gemini 正在执笔…'}</span>
+                <span>{tab === 'antigravity' ? '编审正在生成…' : 'Gemini 正在执笔…'}</span>
               </div>
               <div style={{ whiteSpace: 'pre-wrap' }}>{streaming}</div>
+            </div>
+          )}
+
+          {relayStatus.running && !streaming && relayStatus.stage !== 'waiting_prompt_confirm' && (
+            <div className="chat-bubble assistant thinking-bubble">
+              <div style={{ display: 'flex', alignItems: 'center', gap: 7, fontSize: 12, color: 'var(--text-secondary)' }}>
+                <span className="dot dot-pulse" />
+                <span>{relayStatus.message || '正在思考与处理…'}</span>
+              </div>
+            </div>
+          )}
+
+          {relayStatus.stage === 'waiting_prompt_confirm' && relayStatus.pendingPromptConfirm && (
+            <div className="chat-bubble assistant" style={{ borderColor: 'var(--accent)' }}>
+              <div className="chat-bubble-head">
+                <span>确认执笔 Prompt（{relayStatus.pendingPromptConfirm.chapterKey}）</span>
+              </div>
+              <textarea
+                className="textarea"
+                rows={7}
+                style={{ fontSize: 11.5, lineHeight: 1.5, marginBottom: 6 }}
+                value={confirmPromptDraft}
+                onChange={(e) => setConfirmPromptDraft(e.target.value)}
+              />
+              <div style={{ display: 'flex', gap: 6, justifyContent: 'flex-end' }}>
+                <button className="btn btn-ghost btn-sm" onClick={onAbort}>取消</button>
+                <button
+                  className="btn btn-primary btn-sm"
+                  onClick={() =>
+                    onConfirmPrompt?.({
+                      chapterKey: relayStatus.pendingPromptConfirm!.chapterKey,
+                      writerPrompt: confirmPromptDraft,
+                      cleanChat: relayStatus.pendingPromptConfirm!.cleanChat,
+                    })
+                  }
+                >
+                  确认发往执笔窗口
+                </button>
+              </div>
             </div>
           )}
         </div>
@@ -1406,6 +1494,34 @@ export const RightAiDock = forwardRef<RightAiDockHandle, RightAiDockProps>(funct
           </div>
         )}
 
+        <div className="composer-mode-bar">
+          <div className="effort-pills">
+            <button
+              className={`effort-pill ${composerMode === 'chat' ? 'active' : ''}`}
+              onClick={() => setComposerMode('chat')}
+              title="Ctrl+Enter 直接发送给当前栏（对话 / 局部改稿）"
+            >
+              对话 / 改稿
+            </button>
+            <button
+              className={`effort-pill ${composerMode === 'draft' ? 'active' : ''}`}
+              onClick={() => setComposerMode('draft')}
+              title="Ctrl+Enter 自动接力起草整章"
+            >
+              起草{draftTarget === 'next' && nextChapterInfo ? `（${nextChapterInfo.label}）` : '新章'}
+            </button>
+          </div>
+          {composerMode === 'draft' && activeIsDraft && (
+            <button
+              className="md-mini-btn"
+              onClick={() => setDraftTarget((t) => (t === 'next' ? 'current' : 'next'))}
+              title="切换起草目标：自动新建下一章 / 重写当前草稿"
+            >
+              {draftTarget === 'next' ? '目标：新建下章' : '目标：当前草稿'}
+            </button>
+          )}
+        </div>
+
         <textarea
           className="composer-textarea"
           value={input}
@@ -1413,10 +1529,15 @@ export const RightAiDock = forwardRef<RightAiDockHandle, RightAiDockProps>(funct
           onKeyDown={(e) => {
             if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
               e.preventDefault();
-              handleRelaySubmit();
+              if (composerMode === 'draft') handleRelaySubmit();
+              else handleDirectSubmit();
             }
           }}
-          placeholder={`说出「${activeBook} / ${activeChapterKey}」的要求…（Ctrl+Enter 自动接力）`}
+          placeholder={
+            composerMode === 'draft'
+              ? `描述${draftTarget === 'next' && nextChapterInfo ? nextChapterInfo.label : activeChapterKey}要写的剧情…（Ctrl+Enter 自动接力起草）`
+              : `与「${tab === 'antigravity' ? '编审' : '执笔'}」对话或提局部修改意见…（Ctrl+Enter 发送）`
+          }
         />
         <div className="composer-actions">
           <button

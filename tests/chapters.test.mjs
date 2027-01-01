@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { buildChapterTree } from '../backend/chapters.mjs';
+import { buildChapterTree, computeNextChapterKey, formatDraftVersionLabel } from '../backend/chapters.mjs';
+import { deriveChapterKey } from '../backend/format.mjs';
 
 test('buildChapterTree defaults to FINAL when present and nests drafts underneath', () => {
   const files = {
@@ -34,4 +35,25 @@ test('buildChapterTree defaults to FINAL when present and nests drafts underneat
   assert.equal(linkedTree.length, 2);
   const f194 = linkedTree.find((b) => b.defaultFile.name === '194 - 番外：开篇.md');
   assert.equal(f194.versions.length, 3);
+});
+
+test('deriveChapterKey normalizes chapter naming variants and computeNextChapterKey advances cleanly', () => {
+  assert.equal(deriveChapterKey('001 - 开篇.md'), 'ch01');
+  assert.equal(deriveChapterKey('ch01_raw.md'), 'ch01');
+  assert.equal(deriveChapterKey('ch001_v2.md'), 'ch01');
+  assert.equal(deriveChapterKey('1.md'), 'ch01');
+  assert.equal(deriveChapterKey('第1章.md'), 'ch01');
+  assert.equal(deriveChapterKey('201 - 终章.md'), 'ch201');
+  assert.equal(deriveChapterKey('ch07_a_v1.md'), 'ch07_a');
+
+  const next = computeNextChapterKey({
+    finals: [{ name: '201 - 终章.md', chapterKey: 'ch201' }],
+    drafts: [{ name: 'ch195_v1.md', chapterKey: 'ch195' }],
+  });
+  assert.equal(next.num, 202);
+  assert.equal(next.chapterKey, 'ch202');
+  assert.equal(next.label, '第 202 章');
+
+  assert.equal(formatDraftVersionLabel('ch01_raw.md'), '初稿 (raw)');
+  assert.equal(formatDraftVersionLabel('ch01_v3.md'), '第 3 稿 (v3)');
 });

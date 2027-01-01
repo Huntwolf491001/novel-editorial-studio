@@ -8,7 +8,8 @@
 
 import fs from 'node:fs';
 import { isQuotaExhaustedError, runAgyPrompt } from './agy.mjs';
-import { getNextDraftVersionPath } from './chapters.mjs';
+import { computeNextChapterKey, getNextDraftVersionPath } from './chapters.mjs';
+import { readVolumeConfig, saveVolumeConfig } from './volumes.mjs';
 import { callDeepseekApi } from './deepseek.mjs';
 import {
   appendStyleLearning,
@@ -521,6 +522,7 @@ export function createRelayOrchestrator({
       hasPausedEditorWebRelay: Boolean(activeRun && lastStatus.stage === 'waiting_editor_web'),
       editorWebTaskKind: activeRun?.editorWebPending?.kind || '',
       pendingEditorPrompt: activeRun?.editorWebPending?.prompt || '',
+      pendingPromptConfirm: activeRun?.pendingPromptConfirm || null,
       interruptedTask: lastInterruptedTask
         ? {
             kind: lastInterruptedTask.kind,
@@ -1048,9 +1050,176 @@ export function createRelayOrchestrator({
     };
   }
 
+  function attachChapterToLastVolume(repoPath, book, chapterKey) {
+    try {
+      const vc = readVolumeConfig(repoPath, book);
+      if (!vc?.volumes || vc.volumes.length === 0) return;
+      const normKey = String(chapterKey || '').toLowerCase();
+      if (!normKey) return;
+      const exists = vc.volumes.some((v) => Array.isArray(v.chapterKeys) && v.chapterKeys.includes(normKey));
+      if (exists) return;
+      const next = vc.volumes.map((v, idx) =>
+        idx === vc.volumes.length - 1
+          ? { ...v, chapterKeys: [...(v.chapterKeys || []), normKey] }
+          : v
+      );
+      saveVolumeConfig(repoPath, book, { volumes: next });
+    } catch {
+      // ignore volume assignment failures
+    }
+  }
+
+  async function forwardPromptToGemini({ book, chapterKey, writerPrompt, shouldCleanGemini, templateMode, abortController, state, repoPath, effectiveQuota }) {
+    const geminiMode = state.geminiMode || 'agy_clean';
+    appendChat(
+      book,
+      'gemini',
+      makeMsg('user', writerPrompt, {
+        kind: 'forwarded_prompt',
+        from: 'antigravity',
+        cleanChat: shouldCleanGemini,
+        templateMode,
+      })
+    );
+
+    if (geminiMode === 'web') {
+      queueBridgePrompt(writerPrompt, { book, chapterKey, cleanChat: shouldCleanGemini, templateMode });
+      broadcast('gemini-web-fill', { prompt: writerPrompt, autoSend: Boolean(state.autoRelay), cleanChat: shouldCleanGemini });
+      setStatus({
+        running: true,
+        stage: 'waiting_gemini_web',
+        message: state.autoRelay
+          ? '正在自动向 Gemini 网页版发送并监听回复，生成完毕将自动转回反重力审查…'
+          : 'Prompt 已填入网页版输入框，生成后点「② 抓回」即可转回反重力审查。',
+        book,
+        chapterKey,
+      });
+      return { ok: true, paused: true, stage: 'waiting_gemini_web', writerPrompt, cleanChat: shouldCleanGemini, chapterKey };
+    }
+
+    const gmInfo = getActiveSessionInfo(book, 'gemini');
+    const gmStreamId = `stream_gm_${Date.now()}`;
+
+    if (templateMode === 'E') {
+      setStatus({ running: true, stage: 'gemini_writing', message: '模板 E 第 1/2 轮：正在撰写上半场（约 2,200 字）…', book, chapterKey });
+      const part1Res = await geminiRunner({
+        mode: geminiMode,
+        prompt: consumeCarryover(book, 'gemini', writerPrompt),
+        apiKey: state.geminiApiKey,
+        geminiModel: state.geminiModel,
+        agyPath: state.agyPath,
+        agyModel: state.geminiAgyModel || state.agyModel,
+        resumeSessionId: shouldCleanGemini ? '' : gmInfo.sessionId,
+        history: shouldCleanGemini ? [] : gmInfo.messages.slice(-6).map((m) => ({ role: m.role === 'user' ? 'user' : 'model', text: m.text })),
+        signal: abortController.signal,
+        onChunk: (text) => broadcast('chat-chunk', { book, lane: 'gemini', id: gmStreamId, text }),
+      });
+      if (part1Res.sessionId) saveSessionId(book, 'geminiWriterSessionId', part1Res.sessionId);
+
+      const tail = extractTailSentences(part1Res.text, 3);
+      const part2Prompt = [
+        `请紧接下面原文继续写出 ${chapterKey} 下半场（约 2,200 字），直接输出后续正文，不要重复接气句，不要附带说明。`,
+        `【上半场末尾（勿重复）】「${tail}」`,
+        `【要求】完成冲突升级、关键选择与真实代价，章尾停在具体感官/未完动作/眼前麻烦上，不做总结升华。`,
+      ].join('\n\n');
+
+      setStatus({ running: true, stage: 'gemini_writing', message: '模板 E 第 2/2 轮：正在撰写下半场（约 2,200 字）…', book, chapterKey });
+      const part2StreamId = `stream_gm2_${Date.now()}`;
+      const part2Res = await geminiRunner({
+        mode: geminiMode,
+        prompt: part2Prompt,
+        apiKey: state.geminiApiKey,
+        geminiModel: state.geminiModel,
+        agyPath: state.agyPath,
+        agyModel: state.geminiAgyModel || state.agyModel,
+        resumeSessionId: part1Res.sessionId || gmInfo.sessionId,
+        history: [
+          { role: 'user', text: writerPrompt },
+          { role: 'model', text: part1Res.text },
+        ],
+        signal: abortController.signal,
+        onChunk: (text) => broadcast('chat-chunk', { book, lane: 'gemini', id: part2StreamId, text }),
+      });
+      if (part2Res.sessionId) saveSessionId(book, 'geminiWriterSessionId', part2Res.sessionId);
+
+      const combined = normalizeNovelText(`${part1Res.text}\n\n${part2Res.text}`, { trailingNewline: false });
+      appendChat(book, 'gemini', makeMsg('assistant', combined, { kind: 'draft', model: part2Res.model, templateMode: 'E' }));
+
+      if (!state.autoRelay) {
+        activeRun = null;
+        setStatus({ running: false, stage: 'done', message: '模板 E 上下半场初稿已完成', book, chapterKey });
+        return { ok: true, writerPrompt, draftText: combined, chapterKey };
+      }
+      return await continueFromGeminiDraft({ book, chapterKey, draftText: combined, abortController, quotaMode: effectiveQuota });
+    }
+
+    setStatus({
+      running: true,
+      stage: 'gemini_writing',
+      message: geminiMode === 'api' ? 'Gemini API 正在撰写初稿…' : '独立干净 Gemini (agy) 正在撰写初稿…',
+      book,
+      chapterKey,
+    });
+    const gmRes = await geminiRunner({
+      mode: geminiMode,
+      prompt: consumeCarryover(book, 'gemini', writerPrompt),
+      apiKey: state.geminiApiKey,
+      geminiModel: state.geminiModel,
+      agyPath: state.agyPath,
+      agyModel: state.geminiAgyModel || state.agyModel,
+      resumeSessionId: shouldCleanGemini ? '' : gmInfo.sessionId,
+      history: shouldCleanGemini ? [] : gmInfo.messages.slice(-6).map((m) => ({ role: m.role === 'user' ? 'user' : 'model', text: m.text })),
+      signal: abortController.signal,
+      onChunk: (text) => broadcast('chat-chunk', { book, lane: 'gemini', id: gmStreamId, text }),
+    });
+    if (gmRes.sessionId) saveSessionId(book, 'geminiWriterSessionId', gmRes.sessionId);
+
+    appendChat(book, 'gemini', makeMsg('assistant', gmRes.text, { kind: 'draft', model: gmRes.model }));
+
+    if (!state.autoRelay) {
+      activeRun = null;
+      setStatus({ running: false, stage: 'done', message: 'Gemini 初稿已生成（自动接力已关闭）', book, chapterKey });
+      return { ok: true, writerPrompt, draftText: gmRes.text, chapterKey };
+    }
+
+    return await continueFromGeminiDraft({ book, chapterKey, draftText: gmRes.text, abortController, quotaMode: effectiveQuota });
+  }
+
+  async function confirmAndSendPrompt({ book, chapterKey, writerPrompt, cleanChat }) {
+    const state = loadState();
+    const pending = activeRun?.pendingPromptConfirm;
+    const targetBook = book || pending?.book || state.activeBook;
+    const targetChapter = chapterKey || pending?.chapterKey || 'ch_new';
+    const finalPrompt = String(writerPrompt || pending?.writerPrompt || '').trim();
+    if (!finalPrompt) throw new Error('确认发送的 Prompt 不能为空');
+    const shouldClean = typeof cleanChat === 'boolean' ? cleanChat : Boolean(pending?.cleanChat);
+    const tpl = pending?.templateMode || 'auto';
+    const abortController = activeRun?.abortController || new AbortController();
+    activeRun = {
+      ...(activeRun || { id: `run_${Date.now()}` }),
+      abortController,
+      book: targetBook,
+      chapterKey: targetChapter,
+      writerPrompt: finalPrompt,
+      pendingPromptConfirm: null,
+    };
+    return await forwardPromptToGemini({
+      book: targetBook,
+      chapterKey: targetChapter,
+      writerPrompt: finalPrompt,
+      shouldCleanGemini: shouldClean,
+      templateMode: tpl,
+      abortController,
+      state,
+      repoPath: state.repoPath,
+      effectiveQuota: activeRun.quotaMode || state.quotaMode || 'mode1',
+    });
+  }
+
   async function startDraftRelay({
     book,
     chapterKey = 'ch_new',
+    autoNewChapter = false,
     userRequest,
     cleanChat = false,
     targetWords = '4,000–5,000',
@@ -1062,13 +1231,36 @@ export function createRelayOrchestrator({
     infoBoundary = '',
     editorContext = null,
   }) {
-    if (activeRun && lastStatus.running && lastStatus.stage !== 'waiting_gemini_web') {
+    if (activeRun && lastStatus.running && lastStatus.stage !== 'waiting_gemini_web' && lastStatus.stage !== 'waiting_prompt_confirm') {
       throw new Error('当前已有正在执行的接力任务，请先等待完成或点击「停止」。');
     }
     const state = loadState();
     const repoPath = state.repoPath;
     const bookConfig = readBookConfig(repoPath, book);
     const files = listBookFiles(repoPath, book);
+    const shouldAutoAdvance =
+      Boolean(autoNewChapter) ||
+      !chapterKey ||
+      chapterKey === 'auto' ||
+      chapterKey === 'doc' ||
+      chapterKey === 'ch_new' ||
+      Boolean(editorContext?.isFinal) ||
+      Boolean(editorContext?.isDoc);
+
+    let effectiveChapterKey = chapterKey;
+    if (shouldAutoAdvance) {
+      const explicitNumMatch = String(userRequest || '').match(/第\s*(\d{1,4})\s*章/);
+      if (explicitNumMatch) {
+        const candidateKey = `ch${String(Number(explicitNumMatch[1])).padStart(2, '0')}`;
+        const alreadyFinal = files.finals.some((f) => f.chapterKey === candidateKey);
+        effectiveChapterKey = alreadyFinal ? computeNextChapterKey(files).chapterKey : candidateKey;
+      } else {
+        effectiveChapterKey = computeNextChapterKey(files).chapterKey;
+      }
+      attachChapterToLastVolume(repoPath, book, effectiveChapterKey);
+    }
+    chapterKey = effectiveChapterKey;
+
     const latestFinal = files.finals[files.finals.length - 1];
     const tailText = latestFinal ? extractTailSentences(readBookFile(repoPath, book, latestFinal.relPath).content, 3) : '';
     const promptCtx = getPromptContext(repoPath, book, bookConfig);
@@ -1085,7 +1277,8 @@ export function createRelayOrchestrator({
         ? clipText(promptCtx.anchorsText, 650)
         : clipText(promptCtx.anchorsText, 1800)
       : '';
-    const liveEditorBlock = buildLiveEditorContextBlock(editorContext);
+    // When auto-creating a brand-new chapter, NEVER feed the previous chapter's text as live editing context
+    const liveEditorBlock = shouldAutoAdvance ? '' : buildLiveEditorContextBlock(editorContext);
     const chapterOutline = readChapterOutline(repoPath, book, chapterKey, 2400);
     const smartCtx = buildSmartContextForChapter({
       repoPath,
@@ -1288,136 +1481,36 @@ export function createRelayOrchestrator({
       const savedPrompt = saveChapterPrompt(repoPath, book, chapterKey, { writerPrompt, templateMode, userRequest });
       if (savedPrompt) broadcast('file-changed', { eventType: 'change', filename: `${book}/${savedPrompt.relPath}`, at: Date.now() });
 
-      // Stage 2: Forward to Gemini
-      const geminiMode = state.geminiMode || 'agy_clean';
-      appendChat(
-        book,
-        'gemini',
-        makeMsg('user', writerPrompt, {
-          kind: 'forwarded_prompt',
-          from: 'antigravity',
+      // Optional half-auto pause so user can inspect/tweak the Prompt before sending to Gemini
+      if (state.confirmPromptBeforeSend) {
+        activeRun.pendingPromptConfirm = {
+          book,
+          chapterKey,
+          writerPrompt,
           cleanChat: shouldCleanGemini,
           templateMode,
-        })
-      );
-
-      if (geminiMode === 'web') {
-        queueBridgePrompt(writerPrompt, { book, chapterKey, cleanChat: shouldCleanGemini, templateMode });
-        broadcast('gemini-web-fill', { prompt: writerPrompt, autoSend: Boolean(state.autoRelay), cleanChat: shouldCleanGemini });
+        };
         setStatus({
           running: true,
-          stage: 'waiting_gemini_web',
-          message: state.autoRelay
-            ? '正在自动向 Gemini 网页版发送并监听回复，生成完毕将自动转回反重力审查…'
-            : 'Prompt 已填入网页版输入框，生成后点「② 抓回」即可转回反重力审查。',
+          stage: 'waiting_prompt_confirm',
+          message: `已生成 ${chapterKey} 执笔 Prompt，请确认或微调后发往执笔窗口`,
           book,
           chapterKey,
         });
-        return { ok: true, paused: true, stage: 'waiting_gemini_web', writerPrompt, cleanChat: shouldCleanGemini };
+        return { ok: true, paused: true, stage: 'waiting_prompt_confirm', writerPrompt, cleanChat: shouldCleanGemini, chapterKey };
       }
 
-      const gmInfo = getActiveSessionInfo(book, 'gemini');
-      const gmStreamId = `stream_gm_${Date.now()}`;
-
-      // Template E: 2-stage split-half generation for automatic modes
-      if (templateMode === 'E') {
-        setStatus({
-          running: true,
-          stage: 'gemini_writing',
-          message: '模板 E 第 1/2 轮：正在撰写上半场（约 2,200 字）…',
-          book,
-          chapterKey,
-        });
-        const part1Res = await geminiRunner({
-          mode: geminiMode,
-          prompt: consumeCarryover(book, 'gemini', writerPrompt),
-          apiKey: state.geminiApiKey,
-          geminiModel: state.geminiModel,
-          agyPath: state.agyPath,
-          agyModel: state.geminiAgyModel || state.agyModel,
-          resumeSessionId: shouldCleanGemini ? '' : gmInfo.sessionId,
-          history: shouldCleanGemini ? [] : gmInfo.messages.slice(-6).map((m) => ({ role: m.role === 'user' ? 'user' : 'model', text: m.text })),
-          signal: abortController.signal,
-          onChunk: (text) => broadcast('chat-chunk', { book, lane: 'gemini', id: gmStreamId, text }),
-        });
-        if (part1Res.sessionId) saveSessionId(book, 'geminiWriterSessionId', part1Res.sessionId);
-
-        const tail = extractTailSentences(part1Res.text, 3);
-        const part2Prompt = [
-          `请紧接下面原文继续写出 ${chapterKey} 下半场（约 2,200 字），直接输出后续正文，不要重复接气句，不要附带说明。`,
-          `【上半场末尾（勿重复）】「${tail}」`,
-          `【要求】完成冲突升级、关键选择与真实代价，章尾停在具体感官/未完动作/眼前麻烦上，不做总结升华。`,
-        ].join('\n\n');
-
-        setStatus({
-          running: true,
-          stage: 'gemini_writing',
-          message: '模板 E 第 2/2 轮：正在撰写下半场（约 2,200 字）…',
-          book,
-          chapterKey,
-        });
-        const part2StreamId = `stream_gm2_${Date.now()}`;
-        const part2Res = await geminiRunner({
-          mode: geminiMode,
-          prompt: part2Prompt,
-          apiKey: state.geminiApiKey,
-          geminiModel: state.geminiModel,
-          agyPath: state.agyPath,
-          agyModel: state.geminiAgyModel || state.agyModel,
-          resumeSessionId: part1Res.sessionId || gmInfo.sessionId,
-          history: [
-            { role: 'user', text: writerPrompt },
-            { role: 'model', text: part1Res.text },
-          ],
-          signal: abortController.signal,
-          onChunk: (text) => broadcast('chat-chunk', { book, lane: 'gemini', id: part2StreamId, text }),
-        });
-        if (part2Res.sessionId) saveSessionId(book, 'geminiWriterSessionId', part2Res.sessionId);
-
-        const combined = normalizeNovelText(`${part1Res.text}\n\n${part2Res.text}`, { trailingNewline: false });
-        appendChat(book, 'gemini', makeMsg('assistant', combined, { kind: 'draft', model: part2Res.model, templateMode: 'E' }));
-
-        if (!state.autoRelay) {
-          activeRun = null;
-          setStatus({ running: false, stage: 'done', message: '模板 E 上下半场初稿已完成', book, chapterKey });
-          return { ok: true, writerPrompt, draftText: combined };
-        }
-        return await continueFromGeminiDraft({ book, chapterKey, draftText: combined, abortController, quotaMode: effectiveQuota });
-      }
-
-      setStatus({
-        running: true,
-        stage: 'gemini_writing',
-        message: geminiMode === 'api' ? 'Gemini API 正在撰写初稿…' : '独立干净 Gemini (agy) 正在撰写初稿…',
+      return await forwardPromptToGemini({
         book,
         chapterKey,
+        writerPrompt,
+        shouldCleanGemini,
+        templateMode,
+        abortController,
+        state,
+        repoPath,
+        effectiveQuota,
       });
-
-      const gmRes = await geminiRunner({
-        mode: geminiMode,
-        prompt: consumeCarryover(book, 'gemini', writerPrompt),
-        apiKey: state.geminiApiKey,
-        geminiModel: state.geminiModel,
-        agyPath: state.agyPath,
-        agyModel: state.geminiAgyModel || state.agyModel,
-        resumeSessionId: shouldCleanGemini ? '' : gmInfo.sessionId,
-        history: shouldCleanGemini ? [] : gmInfo.messages.slice(-6).map((m) => ({ role: m.role === 'user' ? 'user' : 'model', text: m.text })),
-        signal: abortController.signal,
-        onChunk: (text) => {
-          broadcast('chat-chunk', { book, lane: 'gemini', id: gmStreamId, text });
-        },
-      });
-      if (gmRes.sessionId) saveSessionId(book, 'geminiWriterSessionId', gmRes.sessionId);
-
-      appendChat(book, 'gemini', makeMsg('assistant', gmRes.text, { kind: 'draft', model: gmRes.model }));
-
-      if (!state.autoRelay) {
-        activeRun = null;
-        setStatus({ running: false, stage: 'done', message: 'Gemini 初稿已生成（自动接力已关闭）', book, chapterKey });
-        return { ok: true, writerPrompt, draftText: gmRes.text };
-      }
-
-      return await continueFromGeminiDraft({ book, chapterKey, draftText: gmRes.text, abortController, quotaMode: effectiveQuota });
     } catch (err) {
       const quotaHit = handleAgyFailure(err, {
         kind: 'start_relay',
@@ -2799,6 +2892,7 @@ export function createRelayOrchestrator({
     getInterruptedTask,
     abortRun,
     startDraftRelay,
+    confirmAndSendPrompt,
     resumeWithGeminiDraft,
     resumeFromEditorWeb,
     submitUserReview,

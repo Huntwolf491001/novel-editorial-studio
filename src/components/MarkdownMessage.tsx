@@ -41,6 +41,94 @@ function extractBestProse(raw: string): string {
   return raw.trim();
 }
 
+function stripAndExtractProtocol(raw: string): {
+  cleanText: string;
+  hasProtocol: boolean;
+  badges: { label: string; tone: 'ok' | 'warn' | 'info' | 'muted' }[];
+} {
+  let out = String(raw || '');
+  const badges: { label: string; tone: 'ok' | 'warn' | 'info' | 'muted' }[] = [];
+  let hasProtocol = false;
+
+  const verdictM = out.match(/<VERDICT>([\s\S]*?)<\/VERDICT>/i);
+  if (verdictM) {
+    hasProtocol = true;
+    const v = verdictM[1].trim().toUpperCase();
+    badges.push(v === 'PASS' ? { label: '终审：通过', tone: 'ok' } : { label: '终审：需修正', tone: 'warn' });
+    out = out.replace(/<VERDICT>[\s\S]*?<\/VERDICT>/gi, '');
+  }
+
+  const gradeM = out.match(/<GRADE>([\s\S]*?)<\/GRADE>/i);
+  if (gradeM) {
+    hasProtocol = true;
+    badges.push({ label: `分级 ${gradeM[1].trim()}`, tone: 'info' });
+    out = out.replace(/<GRADE>[\s\S]*?<\/GRADE>/gi, '');
+  }
+
+  const patchMatches = [...out.matchAll(/<PATCH\b[^>]*>[\s\S]*?<\/PATCH>/gi)];
+  if (patchMatches.length > 0) {
+    hasProtocol = true;
+    badges.push({ label: `修改补丁 ${patchMatches.length} 处`, tone: 'warn' });
+    out = out.replace(/<PATCH\b[^>]*>[\s\S]*?<\/PATCH>/gi, '');
+  }
+
+  if (/<PATCHES>[\s\S]*?<\/PATCHES>/i.test(out)) {
+    hasProtocol = true;
+    badges.push({ label: '已生成修改补丁', tone: 'warn' });
+    out = out.replace(/<PATCHES>[\s\S]*?<\/PATCHES>/gi, '');
+  }
+
+  if (/<EDIT_NOTES>[\s\S]*?<\/EDIT_NOTES>/i.test(out)) {
+    hasProtocol = true;
+    out = out.replace(/<EDIT_NOTES>[\s\S]*?<\/EDIT_NOTES>/gi, '');
+  }
+  if (/<LEARNED_FIXES>[\s\S]*?<\/LEARNED_FIXES>/i.test(out)) {
+    hasProtocol = true;
+    out = out.replace(/<LEARNED_FIXES>[\s\S]*?<\/LEARNED_FIXES>/gi, '');
+  }
+  if (/<STYLE_INSIGHTS>[\s\S]*?<\/STYLE_INSIGHTS>/i.test(out)) {
+    hasProtocol = true;
+    out = out.replace(/<STYLE_INSIGHTS>[\s\S]*?<\/STYLE_INSIGHTS>/gi, '');
+  }
+  if (/<STYLE_SAMPLE>[\s\S]*?<\/STYLE_SAMPLE>/i.test(out)) {
+    hasProtocol = true;
+    out = out.replace(/<STYLE_SAMPLE>[\s\S]*?<\/STYLE_SAMPLE>/gi, '');
+  }
+  if (/<MEMORY_UPDATE>[\s\S]*?<\/MEMORY_UPDATE>/i.test(out)) {
+    hasProtocol = true;
+    badges.push({ label: '已归档记忆增量', tone: 'info' });
+    out = out.replace(/<MEMORY_UPDATE>[\s\S]*?<\/MEMORY_UPDATE>/gi, '');
+  }
+  if (/<TITLE_SUGGESTIONS>[\s\S]*?<\/TITLE_SUGGESTIONS>/i.test(out)) {
+    hasProtocol = true;
+    out = out.replace(/<TITLE_SUGGESTIONS>[\s\S]*?<\/TITLE_SUGGESTIONS>/gi, '');
+  }
+  if (/<CLEAN_CHAT>[\s\S]*?<\/CLEAN_CHAT>/i.test(out)) {
+    hasProtocol = true;
+    out = out.replace(/<CLEAN_CHAT>[\s\S]*?<\/CLEAN_CHAT>/gi, '');
+  }
+  if (/<BIBLE_PATCH>[\s\S]*?<\/BIBLE_PATCH>/i.test(out)) {
+    hasProtocol = true;
+    badges.push({ label: '含大纲更新建议', tone: 'info' });
+    out = out.replace(/<BIBLE_PATCH>[\s\S]*?<\/BIBLE_PATCH>/gi, '');
+  }
+  if (/<WRITER_PROMPT>([\s\S]*?)<\/WRITER_PROMPT>/i.test(out)) {
+    hasProtocol = true;
+    out = out.replace(/<WRITER_PROMPT>([\s\S]*?)<\/WRITER_PROMPT>/gi, (_m, inner) => `\n${String(inner).trim()}\n`);
+  }
+  if (/<REVISED_TEXT>([\s\S]*?)<\/REVISED_TEXT>/i.test(out)) {
+    hasProtocol = true;
+    badges.push({ label: '含修订全文（请在编辑区确认）', tone: 'warn' });
+    out = out.replace(/<REVISED_TEXT>[\s\S]*?<\/REVISED_TEXT>/gi, '');
+  }
+
+  return {
+    cleanText: out.replace(/\n{3,}/g, '\n\n').trim(),
+    hasProtocol,
+    badges,
+  };
+}
+
 export function MarkdownMessage({
   text,
   role,
@@ -51,10 +139,16 @@ export function MarkdownMessage({
   onDiffWithEditor,
   onApplyBiblePatch,
 }: MarkdownMessageProps) {
-  const isLong = text.length > 1800;
+  const [showRawProtocol, setShowRawProtocol] = useState(false);
+  const parsedProto = useMemo(
+    () => (role === 'assistant' ? stripAndExtractProtocol(text) : { cleanText: text, hasProtocol: false, badges: [] }),
+    [text, role]
+  );
+  const displaySource = showRawProtocol ? text : parsedProto.cleanText || (parsedProto.hasProtocol ? '（本次回复为结构化审校协议，改动已同步到编辑区）' : text);
+  const isLong = displaySource.length > 1800;
   const [expanded, setExpanded] = useState(!isLong);
 
-  const visibleText = expanded ? text : text.slice(0, 1400) + '\n…';
+  const visibleText = expanded ? displaySource : displaySource.slice(0, 1400) + '\n…';
 
   const blocks = useMemo(() => {
     const out: ({ kind: 'code'; lang: string; body: string } | { kind: 'text'; lines: string[] })[] = [];
@@ -81,6 +175,15 @@ export function MarkdownMessage({
 
   return (
     <div className="md-msg">
+      {parsedProto.badges.length > 0 && !showRawProtocol && (
+        <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap', marginBottom: 6 }}>
+          {parsedProto.badges.map((b, bi) => (
+            <span key={bi} className={`badge badge-${b.tone}`}>
+              {b.label}
+            </span>
+          ))}
+        </div>
+      )}
       {blocks.map((blk, bi) => {
         if (blk.kind === 'code') {
           return (
@@ -162,7 +265,12 @@ export function MarkdownMessage({
         {isLong && (
           <button className="md-mini-btn" onClick={() => setExpanded((v) => !v)}>
             {expanded ? <ChevronUp size={11} /> : <ChevronDown size={11} />}
-            <span>{expanded ? '收起' : `展开全文（共 ${text.length} 字）`}</span>
+            <span>{expanded ? '收起' : `展开全文（共 ${displaySource.length} 字）`}</span>
+          </button>
+        )}
+        {parsedProto.hasProtocol && (
+          <button className="md-mini-btn" onClick={() => setShowRawProtocol((v) => !v)}>
+            <span>{showRawProtocol ? '隐藏协议' : '原始协议'}</span>
           </button>
         )}
         <div style={{ flex: 1 }} />

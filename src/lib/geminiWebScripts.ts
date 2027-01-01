@@ -99,14 +99,14 @@ export function buildInspectWebGenerationScript(): string {
       : '';
 
     const stopBtn = Array.from(document.querySelectorAll(
-      'button[aria-label*="Stop"], button[aria-label*="停止"], button.stop, mat-icon[data-mat-icon-name="stop"]'
+      'button[aria-label*="Stop"], button[aria-label*="停止"], button.stop, mat-icon[data-mat-icon-name="stop"], mat-icon[fonticon="stop"], .stop-icon, bard-avatar[aria-busy="true"]'
     )).find(el => {
       const r = el.getBoundingClientRect();
       return r.width > 0 && r.height > 0;
     });
 
     const hasSpinner = last
-      ? Boolean(last.querySelector('mat-progress-spinner, .loading-indicator, .avatar_spinner_animation, .pending'))
+      ? Boolean(last.querySelector('mat-progress-spinner, .loading-indicator, .avatar_spinner_animation, .pending, model-thoughts .loading, model-thoughts mat-progress-spinner'))
       : false;
 
     const hasDoneActions = last

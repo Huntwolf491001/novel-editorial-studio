@@ -158,6 +158,7 @@ export function SettingsModal({ state, agyStatus, bridge, onClose, onSaved, onTo
   const [autoHandoffOnQuota, setAutoHandoffOnQuota] = useState(state.autoHandoffOnQuota !== false);
   const [quotaFallbackTarget, setQuotaFallbackTarget] = useState<'gemini_web' | 'deepseek'>(state.quotaFallbackTarget === 'deepseek' ? 'deepseek' : 'gemini_web');
   const [localPromptAssembly, setLocalPromptAssembly] = useState(Boolean(state.localPromptAssembly));
+  const [confirmPromptBeforeSend, setConfirmPromptBeforeSend] = useState(Boolean(state.confirmPromptBeforeSend));
   const [syncEditorContext, setSyncEditorContext] = useState(state.syncEditorContext !== false);
   const [defaultCleanChat, setDefaultCleanChat] = useState(Boolean(state.defaultCleanChat));
   const [testingDeepseek, setTestingDeepseek] = useState(false);
@@ -240,6 +241,7 @@ export function SettingsModal({ state, agyStatus, bridge, onClose, onSaved, onTo
         autoHandoffOnQuota,
         quotaFallbackTarget: 'gemini_web',
         localPromptAssembly,
+        confirmPromptBeforeSend,
         syncEditorContext,
         defaultCleanChat,
         theme,
@@ -566,6 +568,10 @@ export function SettingsModal({ state, agyStatus, bridge, onClose, onSaved, onTo
                     <label className="setting-toggle-row">
                       <span>开启自动接力（Prompt → Gemini 执笔 → 反重力审查 → 编辑区）</span>
                       <input type="checkbox" checked={autoRelay} onChange={(e) => setAutoRelay(e.target.checked)} />
+                    </label>
+                    <label className="setting-toggle-row">
+                      <span>发往执笔前先暂停让我确认/微调 Prompt（半自动挡）</span>
+                      <input type="checkbox" checked={confirmPromptBeforeSend} onChange={(e) => setConfirmPromptBeforeSend(e.target.checked)} />
                     </label>
                     <label className="setting-toggle-row">
                       <span>实时感知当前编辑区内容与修改 Diff</span>

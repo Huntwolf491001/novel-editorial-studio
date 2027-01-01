@@ -989,6 +989,7 @@ export function createStudioHttpServer({
           const job = relay.startDraftRelay({
             book: slug,
             chapterKey: body.chapterKey || 'ch_new',
+            autoNewChapter: Boolean(body.autoNewChapter),
             userRequest: String(body.userRequest || '').trim(),
             cleanChat: Boolean(body.cleanChat),
             targetWords: body.targetWords || '4,000–5,000',
@@ -1084,6 +1085,25 @@ export function createStudioHttpServer({
               bridge: { port: activePort, token: pairingToken, hasPendingPrompt: Boolean(pendingBridgeQueue.prompt) },
             },
           });
+          return;
+        }
+
+        if (pathname === '/api/relay/confirm-prompt' && method === 'POST') {
+          const body = await readJsonBody(req);
+          const job = relay.confirmAndSendPrompt({
+            book: body.book || state.activeBook,
+            chapterKey: body.chapterKey,
+            writerPrompt: body.writerPrompt,
+            cleanChat: typeof body.cleanChat === 'boolean' ? body.cleanChat : undefined,
+          });
+          if (body.await === true) {
+            sendJson(res, 200, await job);
+          } else {
+            job.catch((err) => {
+              broadcast('relay-error', { error: err?.message || String(err) });
+            });
+            sendJson(res, 202, { ok: true, started: true });
+          }
           return;
         }
 
@@ -1576,6 +1596,7 @@ export function createStudioHttpServer({
             if (body.webProxyMode === 'system' || body.webProxyMode === 'custom') s.webProxyMode = body.webProxyMode;
             if (typeof body.webProxyUrl === 'string') s.webProxyUrl = body.webProxyUrl.trim();
             if (typeof body.autoRelay === 'boolean') s.autoRelay = body.autoRelay;
+            if (typeof body.confirmPromptBeforeSend === 'boolean') s.confirmPromptBeforeSend = body.confirmPromptBeforeSend;
             if (typeof body.syncEditorContext === 'boolean') s.syncEditorContext = body.syncEditorContext;
             if (typeof body.defaultCleanChat === 'boolean') s.defaultCleanChat = body.defaultCleanChat;
             if (typeof body.autoExportDesktop === 'boolean') s.autoExportDesktop = body.autoExportDesktop;

@@ -155,11 +155,20 @@ export function extractTailSentences(text, count = 2) {
  * Derive a chapter group key for grouping drafts like ch01_raw.md / ch01_v1.md / ch01_v2.md.
  */
 export function deriveChapterKey(filename) {
-  const stem = filename.replace(/\.(md|txt)$/i, '');
-  const mCh = stem.match(/^(ch\d+(?:_[a-z])?)(?:_(?:r\d+_)?(?:raw|v\d+|finale|final))?$/i);
-  if (mCh) return mCh[1].toLowerCase();
-  const mNum = stem.match(/^(\d{1,4})\s*[-–—]/);
-  if (mNum) return `ch${mNum[1].padStart(2, '0')}`;
+  const stem = String(filename || '').replace(/\.(md|txt)$/i, '').trim();
+  const mCh = stem.match(/^(ch)(\d{1,4})(?:_([a-z]))?(?:_(?:r\d+_)?(?:raw|v\d+|finale|final))?$/i);
+  if (mCh) {
+    const num = String(Number(mCh[2])).padStart(2, '0');
+    return mCh[3] ? `ch${num}_${mCh[3].toLowerCase()}` : `ch${num}`;
+  }
+  const mCn = stem.match(/^第\s*(\d{1,4})\s*章/);
+  if (mCn) {
+    return `ch${String(Number(mCn[1])).padStart(2, '0')}`;
+  }
+  const mNum = stem.match(/^(\d{1,4})(?:\s*[-–—_\s]|$)/);
+  if (mNum) {
+    return `ch${String(Number(mNum[1])).padStart(2, '0')}`;
+  }
   const mSpecial = stem.match(/^(special_\d+_[a-z0-9]+)(?:_v\d+)?$/i);
   if (mSpecial) return mSpecial[1].toLowerCase();
   return stem.replace(/_(?:raw|v\d+)$/i, '').toLowerCase();

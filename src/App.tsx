@@ -52,7 +52,7 @@ const IDLE_RELAY: RelayStatus = {
   updatedAt: null,
 };
 
-function mergeReviewHunks(hunks: ReviewHunk[]): string {
+function mergeReviewHunks(hunks: ReviewHunk[], pendingFallback: 'keep' | 'accept' = 'keep'): string {
   const out: string[] = [];
   for (const h of hunks) {
     if (h.type === 'equal') {
@@ -61,8 +61,11 @@ function mergeReviewHunks(hunks: ReviewHunk[]): string {
       if (h.oldText) out.push(h.oldText);
     } else if (h.decision === 'custom') {
       if (h.customText.trim()) out.push(h.customText.trim());
-    } else {
+    } else if (h.decision === 'accept') {
       if (h.newText) out.push(h.newText);
+    } else {
+      const chosen = pendingFallback === 'accept' ? h.newText : h.oldText;
+      if (chosen) out.push(chosen);
     }
   }
   return out.join('\n\n');
@@ -145,7 +148,8 @@ export default function App() {
     tab: 'gemini_web' | 'desktop' | 'cli' | 'paste';
   } | null>(null);
   const [forceRightTab, setForceRightTab] = useState<'antigravity' | 'gemini' | null>(null);
-  const [pendingWebFill, setPendingWebFill] = useState<{ prompt: string; autoSend?: boolean; at: number } | null>(null);
+  const [pendingWebFill, setPendingWebFill] = useState<{ prompt: string; autoSend?: boolean; cleanChat?: boolean; at: number } | null>(null);
+  const [previousFile, setPreviousFile] = useState<{ relPath: string; chapterKey: string } | null>(null);
   const [pendingEditorWebFill, setPendingEditorWebFill] = useState<{ prompt: string; autoSend?: boolean; openFreshChat?: boolean; kind?: string; at: number } | null>(null);
   const [handoffModal, setHandoffModal] = useState<{
     defaultTarget?: EditorEngine;
@@ -262,6 +266,10 @@ export default function App() {
   const openFile = useCallback(
     async (book: string, relPath: string, chapterKey?: string, autoScan = true) => {
       try {
+        const curRel = activeRelPathRef.current;
+        if (curRel && curRel !== relPath) {
+          setPreviousFile({ relPath: curRel, chapterKey: activeChapterKey });
+        }
         const f = await studio.readFile(book, relPath);
         const docFlag = !relPath.startsWith('drafts/') && !relPath.startsWith('finals/');
         setActiveRelPath(f.relPath);
@@ -405,7 +413,7 @@ export default function App() {
       },
       onGeminiWebFill: (info) => {
         setForceRightTab('gemini');
-        setPendingWebFill({ prompt: info.prompt, autoSend: info.autoSend, at: Date.now() });
+        setPendingWebFill({ prompt: info.prompt, autoSend: info.autoSend, cleanChat: info.cleanChat, at: Date.now() });
       },
       onEditorWebNavigate: (info) => {
         setForceRightTab('antigravity');
@@ -1189,14 +1197,15 @@ export default function App() {
     [boot?.activeBook, showToast]
   );
 
-  const handleApplyReview = async (mode: 'edit' | 'reverify' | 'finalize') => {
+  const handleApplyReview = async (mode: 'edit' | 'accept_all_edit' | 'reverify' | 'finalize') => {
     if (!reviewSession || !boot?.activeBook) return;
-    const merged = mergeReviewHunks(reviewSession.hunks);
+    const pendingFallback = mode === 'accept_all_edit' || mode === 'finalize' ? 'accept' : 'keep';
+    const merged = mergeReviewHunks(reviewSession.hunks, pendingFallback);
     const preservedFinal = reviewSession.targetFinalFilename || `${reviewSession.chapterKey}.md`;
     setContent(merged);
     setReviewSession(null);
 
-    if (mode === 'edit') {
+    if (mode === 'edit' || mode === 'accept_all_edit') {
       const saveTarget = reviewSession.savedRelPath || activeRelPath;
       if (saveTarget && !isFinal && !isDoc) {
         try {
@@ -1207,7 +1216,7 @@ export default function App() {
           // ignore auto-save failure, user still has merged text in editor
         }
       }
-      showToast('已应用你选择的修改并保存，可继续编辑或再次让 AI 修改');
+      showToast(mode === 'accept_all_edit' ? '已接受全部修改并保存' : '已应用你选择的修改并保存（待确认段已保留原文）');
       return;
     }
 
@@ -1624,7 +1633,29 @@ export default function App() {
             onUpdateHunk={handleUpdateHunk}
             onBulkDecision={handleBulkDecision}
             onApplyReview={handleApplyReview}
-            onCancelReview={() => setReviewSession(null)}
+            onCancelReview={async () => {
+              const rs = reviewSession;
+              setReviewSession(null);
+              if (rs?.savedRelPath && !isFinal && !isDoc && boot?.activeBook && content.trim()) {
+                try {
+                  await studio.saveFile(boot.activeBook, rs.savedRelPath, content, { normalize: false });
+                  setSavedContent(content);
+                } catch {
+                  // ignore restore error
+                }
+              }
+              showToast('已放弃本次 AI 修改，保留原文');
+            }}
+            prevFileLabel={previousFile?.relPath ? previousFile.relPath.split('/').pop() : undefined}
+            onGoBackFile={
+              previousFile
+                ? () => {
+                    const prev = previousFile;
+                    setPreviousFile(null);
+                    openFile(boot.activeBook, prev.relPath, prev.chapterKey, false);
+                  }
+                : undefined
+            }
           />
 
           {refSplitRelPath && (
@@ -1736,6 +1767,27 @@ export default function App() {
           onToggleAutoRelay={async () => {
             const res = await studio.updateSettings({ autoRelay: !boot.state.autoRelay });
             setBoot(res.bootstrap);
+          }}
+          activeIsDraft={Boolean(activeRelPath && !isFinal && !isDoc)}
+          nextChapterInfo={(() => {
+            let maxNum = 0;
+            for (const f of [...boot.files.finals, ...boot.files.drafts]) {
+              const m = String(f.chapterKey || '').match(/^ch(\d{1,4})/i);
+              if (m) maxNum = Math.max(maxNum, Number(m[1]));
+            }
+            const nextNum = maxNum + 1;
+            return {
+              num: nextNum,
+              chapterKey: `ch${String(nextNum).padStart(2, '0')}`,
+              label: `第 ${nextNum} 章`,
+            };
+          })()}
+          onConfirmPrompt={async (opts) => {
+            try {
+              await studio.confirmPrompt({ book: boot.activeBook, ...opts });
+            } catch (err) {
+              showToast(`确认发送失败：${(err as Error).message}`);
+            }
           }}
           onStartRelay={async (opts) => {
             try {

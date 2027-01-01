@@ -338,6 +338,7 @@ export type EditorEngine = 'antigravity' | 'deepseek' | 'gemini_web';
 export type RelayStage =
   | 'idle'
   | 'antigravity_prompting'
+  | 'waiting_prompt_confirm'
   | 'gemini_writing'
   | 'waiting_gemini_web'
   | 'waiting_editor_web'
@@ -396,6 +397,13 @@ export interface RelayStatus {
   hasPausedEditorWebRelay?: boolean;
   editorWebTaskKind?: string;
   pendingEditorPrompt?: string;
+  pendingPromptConfirm?: {
+    book: string;
+    chapterKey: string;
+    writerPrompt: string;
+    cleanChat: boolean;
+    templateMode: string;
+  } | null;
   interruptedTask?: InterruptedTaskInfo | null;
 }
 
@@ -437,6 +445,7 @@ export interface StudioState {
   hasGeminiApiKey: boolean;
   geminiApiKeyMasked?: string;
   autoRelay: boolean;
+  confirmPromptBeforeSend?: boolean;
   syncEditorContext?: boolean;
   defaultCleanChat?: boolean;
   autoExportDesktop: boolean;

@@ -514,6 +514,7 @@ class StudioTransport {
   async startRelay(payload: {
     book: string;
     chapterKey: string;
+    autoNewChapter?: boolean;
     userRequest: string;
     cleanChat?: boolean;
     targetWords?: string;
@@ -560,6 +561,13 @@ class StudioTransport {
       return { ok: true, mcpForwarded: true };
     }
     return this.callHttp('/api/relay/review', { method: 'POST', body: JSON.stringify(payload) });
+  }
+
+  async confirmPrompt(payload: { book: string; chapterKey?: string; writerPrompt: string; cleanChat?: boolean }) {
+    return this.callHttp('/api/relay/confirm-prompt', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
   }
 
   async resumeEditorWeb(payload: { book: string; chapterKey?: string; text: string }) {

@@ -1,8 +1,9 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
   AlignLeft,
   ArrowDown,
+  ArrowLeft,
   ArrowUp,
   BookPlus,
   Camera,
@@ -27,6 +28,7 @@ import {
 } from 'lucide-react';
 import type { BookFileEntry, GuardrailDef, PrescanResult, ReviewHunk, ReviewSession } from '../types/studio';
 import { PrescanDrawer } from './PrescanDrawer';
+import { MarkdownViewer } from './MarkdownViewer';
 
 interface CenterEditorProps {
   relPath: string;
@@ -74,8 +76,10 @@ interface CenterEditorProps {
   reviewSession: ReviewSession | null;
   onUpdateHunk: (id: string, patch: Partial<ReviewHunk>) => void;
   onBulkDecision: (decision: 'accept' | 'keep') => void;
-  onApplyReview: (mode: 'edit' | 'reverify' | 'finalize') => void;
+  onApplyReview: (mode: 'edit' | 'accept_all_edit' | 'reverify' | 'finalize') => void;
   onCancelReview: () => void;
+  prevFileLabel?: string;
+  onGoBackFile?: () => void;
 }
 
 export function CenterEditor({
@@ -125,9 +129,14 @@ export function CenterEditor({
   onBulkDecision,
   onApplyReview,
   onCancelReview,
+  prevFileLabel,
+  onGoBackFile,
 }: CenterEditorProps) {
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const backdropRef = useRef<HTMLDivElement | null>(null);
   const findInputRef = useRef<HTMLInputElement | null>(null);
+  const reviewScrollRef = useRef<HTMLDivElement | null>(null);
+  const scrollMemoryRef = useRef<Record<string, { scrollTop: number; selectionStart: number }>>({});
   const [unlockedFinal, setUnlockedFinal] = useState(false);
   const [wide, setWide] = useState(false);
   const [showPrescan, setShowPrescan] = useState(false);
@@ -135,6 +144,40 @@ export function CenterEditor({
   const moreMenuRef = useRef<HTMLDivElement | null>(null);
   const [beforeRelPath, setBeforeRelPath] = useState('');
   const [editingHunkId, setEditingHunkId] = useState<string | null>(null);
+  const isMarkdownDoc = (isDoc || assetKind === 'outline' || assetKind === 'prompt') && /\.md$/i.test(relPath);
+  const [viewMode, setViewMode] = useState<'preview' | 'edit'>(isMarkdownDoc ? 'preview' : 'edit');
+  const [onlyChanges, setOnlyChanges] = useState(false);
+  const [activeReviewIdx, setActiveReviewIdx] = useState(0);
+
+  useEffect(() => {
+    setViewMode((isDoc || assetKind === 'outline' || assetKind === 'prompt') && /\.md$/i.test(relPath) ? 'preview' : 'edit');
+  }, [relPath, isDoc, assetKind]);
+
+  useEffect(() => {
+    if (!reviewSession) return;
+    const total = reviewSession.hunks.length;
+    const changed = reviewSession.hunks.filter((h) => h.type !== 'equal').length;
+    setOnlyChanges(total > 12 && total - changed > changed);
+    setActiveReviewIdx(0);
+  }, [reviewSession?.savedRelPath, reviewSession?.sourceLabel]);
+
+  // Restore scroll position when switching files, closing review, or returning to edit mode
+  useLayoutEffect(() => {
+    const ta = textareaRef.current;
+    if (!ta || !relPath || reviewSession || (isMarkdownDoc && viewMode === 'preview')) return;
+    const saved = scrollMemoryRef.current[relPath];
+    if (saved) {
+      ta.scrollTop = saved.scrollTop;
+      if (backdropRef.current) backdropRef.current.scrollTop = saved.scrollTop;
+    }
+  }, [relPath, reviewSession, isMarkdownDoc, viewMode]);
+
+  const rememberScroll = () => {
+    const ta = textareaRef.current;
+    if (!ta || !relPath) return;
+    scrollMemoryRef.current[relPath] = { scrollTop: ta.scrollTop, selectionStart: ta.selectionStart || 0 };
+    if (backdropRef.current) backdropRef.current.scrollTop = ta.scrollTop;
+  };
 
   useEffect(() => {
     if (!showMoreMenu) return;
@@ -201,18 +244,63 @@ export function CenterEditor({
 
   const safeMatchIdx = matches.length > 0 ? matchIdx % matches.length : 0;
 
-  const selectMatch = (idx: number) => {
-    if (!matches.length || !textareaRef.current) return;
+  const selectMatch = (idx: number, stealFocus = false) => {
+    if (!matches.length) return;
     const wrapped = (idx + matches.length) % matches.length;
     setMatchIdx(wrapped);
-    const start = matches[wrapped];
-    const end = start + findQuery.length;
     const ta = textareaRef.current;
-    ta.focus();
-    ta.setSelectionRange(start, end);
-    const approxLine = content.slice(0, start).split('\n').length;
-    ta.scrollTop = Math.max(0, (approxLine - 4) * editorFontSize * editorLineHeight);
+    if (ta && stealFocus) {
+      const start = matches[wrapped];
+      const end = start + findQuery.length;
+      ta.focus();
+      ta.setSelectionRange(start, end);
+    }
   };
+
+  // Scroll highlighted match into view inside synchronized backdrop without stealing focus from Find input
+  useEffect(() => {
+    if (!showFind || !findQuery || !matches.length) return;
+    const raf = window.requestAnimationFrame(() => {
+      const bd = backdropRef.current;
+      const ta = textareaRef.current;
+      if (!bd || !ta) return;
+      const activeMark = bd.querySelector('[data-active-find="1"]') as HTMLElement | null;
+      if (!activeMark) return;
+      const targetTop = Math.max(0, activeMark.offsetTop - ta.clientHeight * 0.35);
+      ta.scrollTop = targetTop;
+      bd.scrollTop = targetTop;
+    });
+    return () => window.cancelAnimationFrame(raf);
+  }, [showFind, findQuery, safeMatchIdx, matches.length]);
+
+  const highlightedBackdrop = useMemo(() => {
+    if (!showFind || !findQuery || matches.length === 0) return null;
+    const nodes: React.ReactNode[] = [];
+    let cursor = 0;
+    for (let i = 0; i < matches.length; i++) {
+      const start = matches[i];
+      if (start < cursor) continue;
+      if (start > cursor) {
+        nodes.push(content.slice(cursor, start));
+      }
+      nodes.push(
+        <mark
+          key={`fm_${i}_${start}`}
+          data-active-find={i === safeMatchIdx ? '1' : undefined}
+          className={`find-hl ${i === safeMatchIdx ? 'active' : ''}`}
+        >
+          {content.slice(start, start + findQuery.length)}
+        </mark>
+      );
+      cursor = start + findQuery.length;
+    }
+    if (cursor < content.length) {
+      nodes.push(content.slice(cursor));
+    }
+    // Trailing newline prevents height mismatch on last empty line
+    nodes.push('\n');
+    return nodes;
+  }, [showFind, findQuery, matches, content, safeMatchIdx]);
 
   const handleReplaceOne = () => {
     if (readOnly || !matches.length) return;
@@ -270,30 +358,62 @@ export function CenterEditor({
   // Track-Changes Highlighted Review Mode
   if (reviewSession) {
     const actionable = reviewSession.hunks.filter((h) => h.type !== 'equal');
-    const decided = actionable.filter((h) => h.decision !== 'pending').length;
+    const acceptedCount = actionable.filter((h) => h.decision === 'accept').length;
+    const keptCount = actionable.filter((h) => h.decision === 'keep').length;
+    const pendingCount = actionable.filter((h) => h.decision === 'pending').length;
+
+    const visibleIndices = new Set<number>();
+    if (!onlyChanges) {
+      reviewSession.hunks.forEach((_, i) => visibleIndices.add(i));
+    } else {
+      reviewSession.hunks.forEach((h, i) => {
+        if (h.type !== 'equal') {
+          if (i > 0) visibleIndices.add(i - 1);
+          visibleIndices.add(i);
+          if (i + 1 < reviewSession.hunks.length) visibleIndices.add(i + 1);
+        }
+      });
+    }
+
+    const jumpReviewCard = (delta: number) => {
+      if (!actionable.length) return;
+      const next = (activeReviewIdx + delta + actionable.length) % actionable.length;
+      setActiveReviewIdx(next);
+      const targetId = actionable[next].id;
+      const el = reviewScrollRef.current?.querySelector(`[data-hunk-id="${targetId}"]`) as HTMLElement | null;
+      el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    };
 
     return (
       <section className="center-pane">
         <div className="review-banner">
           <div>
-            <strong>反重力审校建议：{actionable.length} 处修改</strong>
-            <span style={{ marginLeft: 8, color: 'var(--text-secondary)' }}>
-              已确认 {decided} / {actionable.length}
-              {reviewSession.targetFinalFilename ? ` · 目标：${reviewSession.targetFinalFilename}` : ''}
+            <strong>{reviewSession.sourceLabel || 'AI 审校建议'}：{actionable.length} 处修改</strong>
+            <span style={{ marginLeft: 8, color: 'var(--text-secondary)', fontSize: 11.5 }}>
+              接受 {acceptedCount} · 保留 {keptCount} · 待确认 {pendingCount}
             </span>
           </div>
-          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+          <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap', alignItems: 'center' }}>
+            <button className="btn btn-ghost btn-sm" onClick={() => setOnlyChanges((v) => !v)} title="只显示修改段落及前后文">
+              {onlyChanges ? '显示全文' : '仅看修改'}
+            </button>
+            <button className="btn btn-ghost btn-sm" onClick={() => jumpReviewCard(-1)} title="上一处修改">
+              <ArrowUp size={12} />
+            </button>
+            <button className="btn btn-ghost btn-sm" onClick={() => jumpReviewCard(1)} title="下一处修改">
+              <ArrowDown size={12} />
+            </button>
             <button className="btn btn-sm" onClick={() => onBulkDecision('accept')}>
-              <CheckCheck size={12} /> 全部接受
+              <CheckCheck size={12} /> 全接受
             </button>
             <button className="btn btn-sm" onClick={() => onBulkDecision('keep')}>
-              <RotateCcw size={12} /> 全部保持原样
+              <RotateCcw size={12} /> 全保留
             </button>
-            <button className="btn btn-primary btn-sm" onClick={() => onApplyReview('edit')}>
-              应用所选修改
+            <button className="btn btn-primary btn-sm" onClick={() => onApplyReview('accept_all_edit')} title="一键接受所有修改并保存">
+              全部接受并应用
             </button>
-            <button className="btn btn-sm" onClick={() => onApplyReview('reverify')}>
-              应用并重新审查
+            <button className="btn btn-sm" onClick={() => onApplyReview('edit')} title="仅应用已点「接受/手改」的段落，待确认的保留原文">
+              应用已选
             </button>
             <button className="btn btn-ok btn-sm" onClick={() => onApplyReview('finalize')}>
               直接落入 Final
@@ -304,9 +424,10 @@ export function CenterEditor({
           </div>
         </div>
 
-        <div className="review-scroll">
+        <div className="review-scroll" ref={reviewScrollRef}>
           <div className="review-inner">
-            {reviewSession.hunks.map((h) => {
+            {reviewSession.hunks.map((h, i) => {
+              if (!visibleIndices.has(i)) return null;
               if (h.type === 'equal') {
                 return (
                   <div key={h.id} className="review-para-equal">
@@ -316,7 +437,7 @@ export function CenterEditor({
               }
               const isEditingThis = editingHunkId === h.id;
               return (
-                <div key={h.id} className={`review-card ${h.decision}`}>
+                <div key={h.id} data-hunk-id={h.id} className={`review-card ${h.decision}`}>
                   <div className="review-card-head">
                     <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
                       <span className="badge badge-warn">{h.category || '客观修改'}</span>
@@ -514,6 +635,27 @@ export function CenterEditor({
 
         <div style={{ flex: 1 }} />
 
+        {onGoBackFile && prevFileLabel && (
+          <button
+            className="btn btn-ghost btn-sm"
+            onClick={onGoBackFile}
+            title={`返回上一个文件：${prevFileLabel}`}
+          >
+            <ArrowLeft size={12} /> 返回
+          </button>
+        )}
+
+        {isMarkdownDoc && (
+          <div className="effort-pills">
+            <button className={`effort-pill ${viewMode === 'preview' ? 'active' : ''}`} onClick={() => setViewMode('preview')}>
+              阅读
+            </button>
+            <button className={`effort-pill ${viewMode === 'edit' ? 'active' : ''}`} onClick={() => setViewMode('edit')}>
+              编辑
+            </button>
+          </div>
+        )}
+
         {!isDoc && relPath && cjkChars > 5800 && (
           <button
             className="btn btn-sm"
@@ -650,9 +792,14 @@ export function CenterEditor({
               onKeyDown={(e) => {
                 if (e.key === 'Enter') {
                   e.preventDefault();
-                  selectMatch(e.shiftKey ? safeMatchIdx - 1 : safeMatchIdx + 1);
+                  selectMatch(e.shiftKey ? safeMatchIdx - 1 : safeMatchIdx + 1, false);
                 } else if (e.key === 'Escape') {
                   setShowFind(false);
+                  if (matches.length > 0 && textareaRef.current) {
+                    const start = matches[safeMatchIdx];
+                    textareaRef.current.focus();
+                    textareaRef.current.setSelectionRange(start, start + findQuery.length);
+                  }
                 }
               }}
             />
@@ -669,6 +816,27 @@ export function CenterEditor({
               {showReplace ? '隐藏替换' : '替换'}
             </button>
             <div style={{ flex: 1 }} />
+
+        {onGoBackFile && prevFileLabel && (
+          <button
+            className="btn btn-ghost btn-sm"
+            onClick={onGoBackFile}
+            title={`返回上一个文件：${prevFileLabel}`}
+          >
+            <ArrowLeft size={12} /> 返回
+          </button>
+        )}
+
+        {isMarkdownDoc && (
+          <div className="effort-pills">
+            <button className={`effort-pill ${viewMode === 'preview' ? 'active' : ''}`} onClick={() => setViewMode('preview')}>
+              阅读
+            </button>
+            <button className={`effort-pill ${viewMode === 'edit' ? 'active' : ''}`} onClick={() => setViewMode('edit')}>
+              编辑
+            </button>
+          </div>
+        )}
             <button className="btn btn-ghost btn-sm" onClick={() => setShowFind(false)}><X size={13} /></button>
           </div>
           {showReplace && (
@@ -688,17 +856,38 @@ export function CenterEditor({
       )}
 
       <div className="editor-canvas-wrap" style={{ position: 'relative' }}>
-        <textarea
-          ref={textareaRef}
-          className={`prose-textarea ${editorFont === 'serif' ? 'serif' : ''} ${wide ? 'wide' : ''}`}
-          style={{ fontSize: editorFontSize, lineHeight: editorLineHeight }}
-          value={content}
-          readOnly={readOnly}
-          spellCheck={false}
-          onChange={(e) => onChange(e.target.value)}
-          onKeyDown={handleKeyDown}
-          placeholder="从左侧选择章节，或在右侧开始创作…"
-        />
+        {isMarkdownDoc && viewMode === 'preview' ? (
+          <div className={`md-doc-scroll ${wide ? 'wide' : ''}`}>
+            <MarkdownViewer content={content} />
+          </div>
+        ) : (
+          <div className="find-editor-stack">
+            {highlightedBackdrop && (
+              <div
+                ref={backdropRef}
+                aria-hidden="true"
+                className={`prose-find-backdrop ${editorFont === 'serif' ? 'serif' : ''} ${wide ? 'wide' : ''}`}
+                style={{ fontSize: editorFontSize, lineHeight: editorLineHeight }}
+              >
+                {highlightedBackdrop}
+              </div>
+            )}
+            <textarea
+              ref={textareaRef}
+              className={`prose-textarea ${editorFont === 'serif' ? 'serif' : ''} ${wide ? 'wide' : ''} ${highlightedBackdrop ? 'has-find-backdrop' : ''}`}
+              style={{ fontSize: editorFontSize, lineHeight: editorLineHeight }}
+              value={content}
+              readOnly={readOnly}
+              spellCheck={false}
+              onScroll={rememberScroll}
+              onClick={rememberScroll}
+              onKeyUp={rememberScroll}
+              onChange={(e) => onChange(e.target.value)}
+              onKeyDown={handleKeyDown}
+              placeholder="从左侧选择章节，或在右侧开始创作…"
+            />
+          </div>
+        )}
 
         {showPrescan && !isDoc && (
           <PrescanDrawer
