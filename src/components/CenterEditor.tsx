@@ -289,10 +289,10 @@ export function CenterEditor({
             <button className="btn btn-sm" onClick={() => onBulkDecision('keep')}>
               <RotateCcw size={12} /> 全部保持原样
             </button>
-            <button className="btn btn-sm" onClick={() => onApplyReview('edit')}>
-              应用并返回编辑
+            <button className="btn btn-primary btn-sm" onClick={() => onApplyReview('edit')}>
+              应用所选修改
             </button>
-            <button className="btn btn-primary btn-sm" onClick={() => onApplyReview('reverify')}>
+            <button className="btn btn-sm" onClick={() => onApplyReview('reverify')}>
               应用并重新审查
             </button>
             <button className="btn btn-ok btn-sm" onClick={() => onApplyReview('finalize')}>

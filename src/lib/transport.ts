@@ -49,12 +49,23 @@ export interface StudioEvents {
   onDialogsUpdated?: (info: { book: string; dialogs: BookDialogs }) => void;
   onAgyModelsUpdated?: (info: { models: { id: string; label: string }[] }) => void;
   onAgyUsageUpdated?: (usage: AgyUsageData) => void;
-  onEditorLoad?: (info: { book: string; chapterKey: string; relPath: string; prevRelPath: string; content: string; prescan: PrescanResult; liveEditing?: boolean }) => void;
+  onEditorLoad?: (info: {
+    book: string;
+    chapterKey: string;
+    relPath: string;
+    prevRelPath: string;
+    beforeContent?: string;
+    content: string;
+    prescan: PrescanResult;
+    initialDiff?: { summary: ReviewSession['summary']; hunks: ReviewSession['hunks'] };
+    liveEditing?: boolean;
+  }) => void;
   onEditorLivePatch?: (info: { book: string; chapterKey: string; relPath: string; content: string; editCount: number; stage: 'auditing' | 'verifying' }) => void;
   onReviewRevisions?: (info: {
     book: string;
     chapterKey: string;
     savedRelPath: string;
+    sourceLabel?: string;
     targetFinalFilename?: string;
     diff: { summary: ReviewSession['summary']; hunks: ReviewSession['hunks'] };
   }) => void;

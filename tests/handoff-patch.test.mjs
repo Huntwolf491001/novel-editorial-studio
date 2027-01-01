@@ -205,3 +205,55 @@ test('relay emits agy-quota-exhausted and executeHandoff switches to gemini_web 
   assert.equal(resumedImpact.kind, 'impact');
   assert.ok(resumedImpact.biblePatch?.patch.includes('主角左臂受伤'));
 });
+
+test('parsePatchResponse ignores short bare fenced excerpts relative to long chapters', () => {
+  const longOrig = Array.from({ length: 30 }, (_, i) => `第${i + 1}段正文内容，保持情节连续和环境描写完整。`).join('\n\n');
+  const shortQuoteReply = '这一段可以这样参考：\n```text\n他推开木门，雨水顺着檐角砸在台阶上，屋里只剩一盏快要烧干的油灯。\n```';
+  const res = parsePatchResponse(shortQuoteReply, longOrig, { minFullTextRatio: 0.6 });
+  assert.equal(res.mode, 'none');
+  assert.equal(res.appliedCount, 0);
+});
+
+test('sendDirectChat with <PATCH> emits review-revisions for user approval', async () => {
+  const repoDir = fs.mkdtempSync(path.join(os.tmpdir(), 'novel-direct-patch-'));
+  const bookDir = path.join(repoDir, 'books', 'demo_book');
+  fs.mkdirSync(path.join(bookDir, 'drafts'), { recursive: true });
+  fs.mkdirSync(path.join(bookDir, 'finals'), { recursive: true });
+  fs.mkdirSync(path.join(repoDir, 'scripts'), { recursive: true });
+  fs.writeFileSync(path.join(bookDir, 'book_config.json'), JSON.stringify({ slug: 'demo_book', title: '测试书', packs: [] }), 'utf-8');
+
+  updateState((s) => ({
+    ...s,
+    repoPath: repoDir,
+    activeBook: 'demo_book',
+    editorEngine: 'antigravity',
+  }));
+
+  const events = [];
+  const relay = createRelayOrchestrator({
+    broadcast: (name, payload) => events.push({ name, payload }),
+    agyRunner: async () => ({
+      text: '已按要求修改第 2 段：\n<PATCH p="2" cat="去AI味" reason="改为具体动作">他站在门口，手按在湿冷的门框上。</PATCH>',
+      sessionId: 'sess_patch_1',
+    }),
+  });
+
+  const msg = await relay.sendDirectChat({
+    book: 'demo_book',
+    target: 'antigravity',
+    message: '把第二段改得更自然一点',
+    editorContext: {
+      enabled: true,
+      relPath: 'drafts/ch01.md',
+      chapterKey: 'ch01',
+      content: '第一段原文。\n\n他脚步一滞，眼中闪过一丝冷意。\n\n第三段结尾。',
+      baselineContent: '第一段原文。\n\n他脚步一滞，眼中闪过一丝冷意。\n\n第三段结尾。',
+    },
+  });
+
+  const rev = events.find((e) => e.name === 'review-revisions');
+  assert.ok(rev, 'should emit review-revisions when AI outputs <PATCH>');
+  assert.equal(rev.payload.sourceLabel, '反重力建议修改');
+  assert.equal(msg.meta?.proposedEditCount, 1);
+  assert.ok(rev.payload.revisedText.includes('手按在湿冷的门框上'));
+});

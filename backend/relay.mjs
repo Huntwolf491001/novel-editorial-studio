@@ -122,7 +122,7 @@ function buildParagraphDiffSummary(beforeText, afterText, maxHunks = 15) {
   return { count: changed.length, summary: diff.summary, markdown: lines.join('\n\n') };
 }
 
-function buildLiveEditorContextBlock(editorContext) {
+function buildLiveEditorContextBlock(editorContext, { includePatchProtocol = false } = {}) {
   if (!editorContext || !editorContext.enabled || !editorContext.relPath) return '';
   const content = String(editorContext.content || '');
   const baseline = typeof editorContext.baselineContent === 'string' ? editorContext.baselineContent : '';
@@ -143,7 +143,18 @@ function buildLiveEditorContextBlock(editorContext) {
   }
 
   if (content.trim()) {
-    if (content.length <= 7500) {
+    if (includePatchProtocol && content.length <= 14000) {
+      const { numberedText } = numberParagraphs(content);
+      parts.push(
+        [
+          `【修改提议输出协议（重要）】`,
+          `- 如果监制要求你修改、润色、重写、扩写或删减当前打开的文章，请**不要直接复述未改动的段落**，而是输出 XML 补丁，编辑区会自动高亮每一处改动供监制逐条选择「接受 / 保持原样 / 手改」：`,
+          `  \`<PATCH p="7" cat="修改类别" reason="简短原因">改后完整段落</PATCH>\`（删除加 \`op="delete"\`，在某段后新增段落加 \`op="insert_after"\`；若整章大改也可用 \`<REVISED_TEXT>完整正文</REVISED_TEXT>\`）。`,
+          `- 如果监制只是提问、查设定或讨论剧情，正常回答即可，不要输出 \`<PATCH>\`。`,
+        ].join('\n'),
+        `【当前编辑区全文（已按段编号）】\n${numberedText}`
+      );
+    } else if (content.length <= 7500) {
       parts.push(`【当前编辑区全文】\n\`\`\`text\n${content.trim()}\n\`\`\``);
     } else {
       parts.push(
@@ -703,6 +714,7 @@ export function createRelayOrchestrator({
         chapterKey,
         relPath: v2RelPath,
         prevRelPath: rawRelPath,
+        beforeContent: normalizedRaw,
         content: v2Text,
         prescan: finalScan,
         initialDiff: diff,
@@ -834,6 +846,7 @@ export function createRelayOrchestrator({
         chapterKey,
         relPath: v1RelPath,
         prevRelPath: rawRelPath,
+        beforeContent: normalizedRaw,
         content: auditedText,
         prescan: finalScan,
         initialDiff: diff,
@@ -1009,6 +1022,7 @@ export function createRelayOrchestrator({
       chapterKey,
       relPath: v1RelPath,
       prevRelPath: rawRelPath,
+      beforeContent: normalizedRaw,
       content: auditedText,
       prescan: finalScan,
       initialDiff: diff,
@@ -2046,10 +2060,12 @@ export function createRelayOrchestrator({
       } catch {
         // ignore
       }
+      const webLiveBlock = buildLiveEditorContextBlock(editorContext, { includePatchProtocol: true });
+      const basePrompt = webLiveBlock ? `${webLiveBlock}\n\n【监制本次要求】\n${message}` : message;
       const openFresh = Boolean(pendingEditorWebBrief);
       const outPrompt = pendingEditorWebBrief
-        ? buildEditorWebOnboardingPrompt({ brief: pendingEditorWebBrief, bookTitle, nextTaskPrompt: message })
-        : message;
+        ? buildEditorWebOnboardingPrompt({ brief: pendingEditorWebBrief, bookTitle, nextTaskPrompt: basePrompt })
+        : basePrompt;
       pendingEditorWebBrief = '';
 
       const msgObj = makeMsg('user', message, { kind: 'direct_editor_web' });
@@ -2059,7 +2075,14 @@ export function createRelayOrchestrator({
         abortController: new AbortController(),
         book,
         chapterKey: editorContext?.chapterKey || '',
-        editorWebPending: { kind: 'direct', book, chapterKey: editorContext?.chapterKey || '', prompt: outPrompt },
+        editorWebPending: {
+          kind: 'direct',
+          book,
+          chapterKey: editorContext?.chapterKey || '',
+          relPath: editorContext?.relPath || '',
+          baseContent: editorContext?.content || '',
+          prompt: outPrompt,
+        },
       };
       broadcast('editor-web-fill', {
         prompt: outPrompt,
@@ -2079,7 +2102,7 @@ export function createRelayOrchestrator({
       return msgObj;
     }
 
-    const liveBlock = target === 'antigravity' ? buildLiveEditorContextBlock(editorContext) : '';
+    const liveBlock = target === 'antigravity' ? buildLiveEditorContextBlock(editorContext, { includePatchProtocol: true }) : '';
     const kbCtx =
       target === 'antigravity'
         ? retrieveKnowledgeContext({
@@ -2177,16 +2200,44 @@ export function createRelayOrchestrator({
       });
       saveSessionId(book, 'agySessionId', agRes.sessionId);
       const patchText = extractTag(agRes.text, 'BIBLE_PATCH');
+      let proposedEditCount = 0;
+      if (editorContext?.relPath && editorContext?.content && String(editorContext.content).trim()) {
+        const beforeText = normalizeNovelText(editorContext.content, { trailingNewline: false });
+        const patched = parsePatchResponse(agRes.text, beforeText, { minFullTextRatio: 0.6 });
+        if (patched.appliedCount > 0 && patched.patchedText.trim() !== beforeText.trim()) {
+          const diff = enrichHunksWithNotes(diffParagraphs(beforeText, patched.patchedText), patched.editNotes);
+          const editCount = diff.summary.modified + diff.summary.added + diff.summary.removed;
+          if (editCount > 0) {
+            proposedEditCount = editCount;
+            broadcast('review-revisions', {
+              book,
+              chapterKey: editorContext.chapterKey || 'ch',
+              savedRelPath: editorContext.relPath,
+              sourceLabel: '反重力建议修改',
+              userContent: beforeText,
+              revisedText: patched.patchedText,
+              diff,
+            });
+          }
+        }
+      }
       const msg = makeMsg('assistant', agRes.text, {
         kind: 'direct',
         model: state.agyModel,
+        ...(proposedEditCount > 0 ? { proposedEditCount } : {}),
         ...(patchText
           ? { biblePatch: { chapterKey: editorContext?.chapterKey || 'edit', patch: patchText } }
           : {}),
       });
       appendChat(book, 'antigravity', msg);
       activeRun = null;
-      setStatus({ running: false, stage: 'idle', message: '就绪', book, chapterKey: '' });
+      setStatus({
+        running: false,
+        stage: 'idle',
+        message: proposedEditCount > 0 ? `反重力提出 ${proposedEditCount} 处修改，已在编辑区高亮等待你确认` : '就绪',
+        book,
+        chapterKey: '',
+      });
       return msg;
     } catch (err) {
       const quotaHit =
@@ -2452,6 +2503,7 @@ export function createRelayOrchestrator({
         chapterKey: targetChapter,
         relPath: v1RelPath,
         prevRelPath: rawRelPath,
+        beforeContent: normalizedRaw,
         content: auditedText,
         prescan: finalScan,
         initialDiff: diff,
@@ -2520,10 +2572,42 @@ export function createRelayOrchestrator({
       return { ok: true, kind: 'impact', biblePatch, editCount: pending.editCount || 0 };
     }
 
-    appendChat(targetBook, 'antigravity', makeMsg('assistant', cleanReply, { kind: pending.kind || 'direct', engine: 'gemini_web' }));
+    let proposedEditCount = 0;
+    if (pending.kind === 'direct' && pending.baseContent && String(pending.baseContent).trim()) {
+      const beforeText = normalizeNovelText(pending.baseContent, { trailingNewline: false });
+      const patched = parsePatchResponse(cleanReply, beforeText, { minFullTextRatio: 0.6 });
+      if (patched.appliedCount > 0 && patched.patchedText.trim() !== beforeText.trim()) {
+        const diff = enrichHunksWithNotes(diffParagraphs(beforeText, patched.patchedText), patched.editNotes);
+        const editCount = diff.summary.modified + diff.summary.added + diff.summary.removed;
+        if (editCount > 0) {
+          proposedEditCount = editCount;
+          broadcast('review-revisions', {
+            book: targetBook,
+            chapterKey: targetChapter,
+            savedRelPath: pending.relPath || '',
+            sourceLabel: '编审网页建议修改',
+            userContent: beforeText,
+            revisedText: patched.patchedText,
+            diff,
+          });
+        }
+      }
+    }
+
+    appendChat(targetBook, 'antigravity', makeMsg('assistant', cleanReply, {
+      kind: pending.kind || 'direct',
+      engine: 'gemini_web',
+      ...(proposedEditCount > 0 ? { proposedEditCount } : {}),
+    }));
     activeRun = null;
-    setStatus({ running: false, stage: 'done', message: '编审网页已确认回复', book: targetBook, chapterKey: targetChapter });
-    return { ok: true, kind: pending.kind, text: cleanReply };
+    setStatus({
+      running: false,
+      stage: 'done',
+      message: proposedEditCount > 0 ? `编审网页提出 ${proposedEditCount} 处修改，已在编辑区高亮等待你确认` : '编审网页已确认回复',
+      book: targetBook,
+      chapterKey: targetChapter,
+    });
+    return { ok: true, kind: pending.kind, text: cleanReply, proposedEditCount };
   }
 
   async function previewHandoff({

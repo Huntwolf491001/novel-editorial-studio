@@ -51,8 +51,9 @@ export function numberParagraphs(text) {
  * 2) <PATCHES>[{"p":7,"cat":"P2","reason":"...","op":"replace","text":"..."}]</PATCHES>
  * 3) Fallback <REVISED_TEXT>...</REVISED_TEXT> or largest fenced text/txt block.
  */
-export function parsePatchResponse(rawText, originalText) {
+export function parsePatchResponse(rawText, originalText, opts = {}) {
   const raw = String(rawText || '');
+  const minFullTextRatio = typeof opts.minFullTextRatio === 'number' ? opts.minFullTextRatio : 0.55;
   const baseNormalized = normalizeNovelText(String(originalText || ''), { trailingNewline: false });
   const origParas = splitParagraphs(baseNormalized);
   const grade = extractTag(raw, 'GRADE') || '';
@@ -153,22 +154,34 @@ export function parsePatchResponse(rawText, originalText) {
   const taggedRevised = extractTag(raw, 'REVISED_TEXT');
   if (taggedRevised) {
     const revised = normalizeNovelText(taggedRevised, { trailingNewline: false });
+    let editNotes = [];
+    const notesRaw = extractTag(raw, 'EDIT_NOTES');
+    if (notesRaw) {
+      try {
+        const cleaned = notesRaw.replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/, '').trim();
+        const parsedNotes = JSON.parse(cleaned);
+        if (Array.isArray(parsedNotes)) editNotes = parsedNotes;
+      } catch {
+        // ignore invalid edit notes JSON
+      }
+    }
     return {
       patchedText: revised,
       appliedCount: revised !== baseNormalized ? 1 : 0,
       mode: 'fulltext',
       grade,
       summary,
-      editNotes: [],
+      editNotes,
     };
   }
 
-  // Fallback 2: largest text/txt fenced code block (only if substantial)
+  // Fallback 2: largest text/txt fenced code block (only if substantial relative to original)
   const blocks = [...raw.matchAll(/```(?:text|txt)\r?\n([\s\S]*?)```/gi)];
   if (blocks.length > 0) {
     blocks.sort((a, b) => b[1].length - a[1].length);
     const candidate = blocks[0][1].trim();
-    if (candidate.length >= Math.min(200, Math.floor(baseNormalized.length * 0.4))) {
+    const minLen = Math.max(200, Math.floor(baseNormalized.length * minFullTextRatio));
+    if (candidate.length >= minLen) {
       const revised = normalizeNovelText(candidate, { trailingNewline: false });
       return {
         patchedText: revised,

@@ -450,13 +450,13 @@ export default function App() {
         setActiveChapterKey(info.chapterKey);
         setIsFinal(false);
         setIsDoc(false);
-        setContent(info.content);
-        setSavedContent(info.content);
-        setBaselineContent(info.content);
         setExternalUpdateNotice(null);
         setPrescan(info.prescan);
-        setReviewSession(null);
         if (info.liveEditing) {
+          setContent(info.content);
+          setSavedContent(info.content);
+          setBaselineContent(info.content);
+          setReviewSession(null);
           setLiveAiEdit({ relPath: info.relPath, editCount: 0, stage: 'auditing' });
           const refreshed = await studio.refreshChapters(info.book).catch(() => null);
           if (refreshed) {
@@ -470,7 +470,27 @@ export default function App() {
         if (refreshed) {
           setBoot((prev) => (prev ? { ...prev, chapters: refreshed.chapters, files: refreshed.files } : prev));
         }
-        showToast(`反重力原地审查完成（${info.relPath}）`);
+        const changedHunks = (info.initialDiff?.hunks || []).filter((h) => h.type !== 'equal');
+        if (info.initialDiff && changedHunks.length > 0) {
+          const base = info.beforeContent ?? info.content;
+          setContent(base);
+          setSavedContent(base);
+          setBaselineContent(base);
+          setReviewSession({
+            chapterKey: info.chapterKey,
+            sourceLabel: `AI 审校修改（${info.relPath}）`,
+            savedRelPath: info.relPath,
+            summary: info.initialDiff.summary,
+            hunks: info.initialDiff.hunks,
+          });
+          showToast(`AI 已提出 ${changedHunks.length} 处修改，已在编辑区高亮等待你逐处确认`);
+          return;
+        }
+        setContent(info.content);
+        setSavedContent(info.content);
+        setBaselineContent(info.content);
+        setReviewSession(null);
+        showToast(`反重力原地审查完成，无须改动（${info.relPath}）`);
       },
       onEditorLivePatch: (info) => {
         setLiveAiEdit({ relPath: info.relPath, editCount: info.editCount, stage: info.stage });
@@ -482,15 +502,16 @@ export default function App() {
       },
       onReviewRevisions: (info) => {
         setLiveAiEdit(null);
+        const changedCount = (info.diff.hunks || []).filter((h) => h.type !== 'equal').length;
         setReviewSession({
           chapterKey: info.chapterKey,
-          sourceLabel: info.savedRelPath,
+          sourceLabel: info.sourceLabel || info.savedRelPath,
           savedRelPath: info.savedRelPath,
           targetFinalFilename: info.targetFinalFilename || `${info.chapterKey}.md`,
           summary: info.diff.summary,
           hunks: info.diff.hunks,
         });
-        showToast('反重力发现客观问题修改，已在编辑区高亮等待你逐处确认');
+        showToast(`AI 提出 ${changedCount} 处修改，已在编辑区高亮等待你逐处确认`);
       },
       onReviewPassed: async (info) => {
         setLiveAiEdit(null);
@@ -1118,6 +1139,56 @@ export default function App() {
     );
   };
 
+  const openDiffReviewFromTexts = useCallback(
+    async ({
+      beforeText,
+      afterText,
+      relPath,
+      chapterKey,
+      sourceLabel,
+    }: {
+      beforeText: string;
+      afterText: string;
+      relPath: string;
+      chapterKey: string;
+      sourceLabel: string;
+    }) => {
+      if (!boot?.activeBook) return;
+      try {
+        const d = await studio.diffContent({
+          book: boot.activeBook,
+          leftContent: beforeText,
+          rightContent: afterText,
+        });
+        const hunks: ReviewHunk[] = d.hunks.map((h, idx) => ({
+          ...h,
+          id: `h_${idx}`,
+          category: h.type === 'modified' ? '建议修改' : h.type === 'added' ? '新增' : h.type === 'removed' ? '删减' : '',
+          reason: h.type === 'equal' ? '' : `${sourceLabel}（请确认是否接受）`,
+          decision: h.type === 'equal' ? 'equal' : 'pending',
+          customText: h.newText || h.oldText,
+        }));
+        const changedCount = hunks.filter((h) => h.type !== 'equal').length;
+        if (changedCount === 0) {
+          showToast('对比无差异，无需修改');
+          return;
+        }
+        setReviewSession({
+          chapterKey,
+          sourceLabel,
+          savedRelPath: relPath,
+          targetFinalFilename: `${chapterKey}.md`,
+          summary: d.summary,
+          hunks,
+        });
+        showToast(`AI 提出 ${changedCount} 处修改，已在编辑区高亮等待你逐处确认`);
+      } catch (err) {
+        showToast(`生成修改高亮对比失败：${(err as Error).message}`);
+      }
+    },
+    [boot?.activeBook, showToast]
+  );
+
   const handleApplyReview = async (mode: 'edit' | 'reverify' | 'finalize') => {
     if (!reviewSession || !boot?.activeBook) return;
     const merged = mergeReviewHunks(reviewSession.hunks);
@@ -1126,7 +1197,17 @@ export default function App() {
     setReviewSession(null);
 
     if (mode === 'edit') {
-      showToast('已将你的选择应用到编辑区，可继续修改后点「完成审查」');
+      const saveTarget = reviewSession.savedRelPath || activeRelPath;
+      if (saveTarget && !isFinal && !isDoc) {
+        try {
+          await studio.saveFile(boot.activeBook, saveTarget, merged, { normalize: false });
+          setSavedContent(merged);
+          setBaselineContent(merged);
+        } catch {
+          // ignore auto-save failure, user still has merged text in editor
+        }
+      }
+      showToast('已应用你选择的修改并保存，可继续编辑或再次让 AI 修改');
       return;
     }
 
@@ -1499,7 +1580,26 @@ export default function App() {
             onRunPrescan={handleRunPrescan}
             externalUpdateNotice={externalUpdateNotice}
             liveAiEdit={liveAiEdit}
-            onReloadExternal={() => openFile(boot.activeBook, activeRelPath, activeChapterKey, true)}
+            onReloadExternal={async () => {
+              if (!boot?.activeBook || !activeRelPath) return;
+              try {
+                const disk = await studio.readFile(boot.activeBook, activeRelPath);
+                setExternalUpdateNotice(null);
+                if (content.trim() && disk.content.trim() !== content.trim()) {
+                  await openDiffReviewFromTexts({
+                    beforeText: content,
+                    afterText: disk.content,
+                    relPath: activeRelPath,
+                    chapterKey: activeChapterKey,
+                    sourceLabel: '外部文件修改（待确认）',
+                  });
+                } else {
+                  await openFile(boot.activeBook, activeRelPath, activeChapterKey, true);
+                }
+              } catch (err) {
+                showToast(`读取外部修改失败：${(err as Error).message}`);
+              }
+            }}
             onDismissExternal={() => setExternalUpdateNotice(null)}
             autosaveNotice={autosaveDraft ? autosaveDraft.at.slice(11, 19) : null}
             onRestoreAutosave={() => {
@@ -1710,6 +1810,16 @@ export default function App() {
             });
           }}
           onLoadToEditor={(text) => {
+            if (content.trim() && text.trim() !== content.trim()) {
+              openDiffReviewFromTexts({
+                beforeText: content,
+                afterText: text,
+                relPath: activeRelPath,
+                chapterKey: activeChapterKey,
+                sourceLabel: 'AI 回复建议修改',
+              });
+              return;
+            }
             setContent(text);
             showToast('已载入中间编辑区（记得 Ctrl+S 保存或点完成审查）');
           }}
