@@ -1,6 +1,14 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { buildChapterTree, computeNextChapterKey, formatDraftVersionLabel } from '../backend/chapters.mjs';
+import {
+  buildChapterTree,
+  computeNextChapterKey,
+  detectNewChapterIntent,
+  extractChapterNumberFromText,
+  formatDraftVersionLabel,
+  parseChineseNumber,
+  resolveDraftTargetChapterKey,
+} from '../backend/chapters.mjs';
 import { deriveChapterKey } from '../backend/format.mjs';
 
 test('buildChapterTree defaults to FINAL when present and nests drafts underneath', () => {
@@ -77,4 +85,41 @@ test('buildChapterTree includes outline-only planned chapters while computeNextC
   const next = computeNextChapterKey(files);
   assert.equal(next.num, 1);
   assert.equal(next.chapterKey, 'ch01');
+});
+
+test('parseChineseNumber, extractChapterNumberFromText, detectNewChapterIntent, and resolveDraftTargetChapterKey work cleanly', () => {
+  assert.equal(parseChineseNumber('二'), 2);
+  assert.equal(parseChineseNumber('十'), 10);
+  assert.equal(parseChineseNumber('十二'), 12);
+  assert.equal(parseChineseNumber('二十三'), 23);
+  assert.equal(parseChineseNumber('一百零二'), 102);
+  assert.equal(parseChineseNumber('15'), 15);
+
+  assert.deepEqual(extractChapterNumberFromText('第二章 雨夜敲门\n\n他推开门。'), { num: 2, chapterKey: 'ch02' });
+  assert.deepEqual(extractChapterNumberFromText('# 第 12 章：暗潮\n\n正文。'), { num: 12, chapterKey: 'ch12' });
+  assert.deepEqual(extractChapterNumberFromText('Chapter 5\n\n正文。'), { num: 5, chapterKey: 'ch05' });
+  assert.equal(extractChapterNumberFromText('普通的开头一句话，没有章节标题。'), null);
+
+  assert.deepEqual(detectNewChapterIntent('帮我写下一章'), { isNewChapter: true, explicitNum: null, explicitKey: '' });
+  assert.deepEqual(detectNewChapterIntent('开始写第二章吧'), { isNewChapter: true, explicitNum: 2, explicitKey: 'ch02' });
+  assert.deepEqual(detectNewChapterIntent('起草第 12 章'), { isNewChapter: true, explicitNum: 12, explicitKey: 'ch12' });
+  assert.equal(detectNewChapterIntent('修改一下第二章第三段').isNewChapter, false);
+  assert.equal(detectNewChapterIntent('分析第二章伏笔').isNewChapter, false);
+
+  const files = {
+    finals: [{ name: '001 - 开篇.md', chapterKey: 'ch01' }],
+    drafts: [{ name: 'ch02_raw.md', chapterKey: 'ch02' }],
+  };
+  assert.deepEqual(
+    resolveDraftTargetChapterKey({ files, requestedKey: 'ch01', userRequest: '帮我写下一章', isCurrentFinal: true }),
+    { chapterKey: 'ch03', isNewChapter: true, reason: 'auto_advance' }
+  );
+  assert.deepEqual(
+    resolveDraftTargetChapterKey({ files, requestedKey: 'ch02', draftText: '第三章 旧屋灯光\n\n正文内容。' }),
+    { chapterKey: 'ch03', isNewChapter: true, reason: 'draft_heading' }
+  );
+  assert.deepEqual(
+    resolveDraftTargetChapterKey({ files, requestedKey: 'ch02', draftText: '对第二章某一段的小幅润色修改。' }),
+    { chapterKey: 'ch02', isNewChapter: false, reason: 'same_chapter' }
+  );
 });

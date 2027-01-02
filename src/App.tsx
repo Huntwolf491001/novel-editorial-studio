@@ -470,7 +470,16 @@ export default function App() {
           setLiveAiEdit({ relPath: info.relPath, editCount: 0, stage: 'auditing' });
           const refreshed = await studio.refreshChapters(info.book).catch(() => null);
           if (refreshed) {
-            setBoot((prev) => (prev ? { ...prev, chapters: refreshed.chapters, files: refreshed.files } : prev));
+            setBoot((prev) =>
+              prev
+                ? {
+                    ...prev,
+                    chapters: refreshed.chapters,
+                    files: refreshed.files,
+                    volumeConfig: refreshed.volumeConfig || prev.volumeConfig,
+                  }
+                : prev
+            );
           }
           showToast(`Gemini 初稿已写入编辑区（${info.relPath}），反重力开始原地审查…`);
           return;
@@ -1964,7 +1973,47 @@ export default function App() {
               },
             });
           }}
-          onLoadToEditor={(text) => {
+          onLoadToEditor={async (text) => {
+            const headLine = text.replace(/^\uFEFF/, '').split(/\r?\n/).map((l) => l.trim()).find(Boolean) || '';
+            const mZh = headLine.replace(/^[#>*\s【\[]+/, '').match(/^第\s*(\d{1,4})\s*章/);
+            const headingKey = mZh ? `ch${String(Number(mZh[1])).padStart(2, '0')}` : '';
+            const isDifferentChapter = Boolean(headingKey && headingKey.toLowerCase() !== activeChapterKey.toLowerCase());
+            if ((isFinal || isDoc || !activeRelPath || isDifferentChapter) && boot?.activeBook && text.trim().length > 20) {
+              let maxNum = 0;
+              for (const f of [...boot.files.finals, ...boot.files.drafts]) {
+                const m = String(f.chapterKey || '').match(/^ch(\d{1,4})/i);
+                if (m) maxNum = Math.max(maxNum, Number(m[1]));
+              }
+              const nextKey = isDifferentChapter ? headingKey : `ch${String(maxNum + 1).padStart(2, '0')}`;
+              const rawRel = `drafts/${nextKey}_raw.md`;
+              try {
+                await studio.saveFile(boot.activeBook, rawRel, text, { normalize: true });
+                const refreshed = await studio.refreshChapters(boot.activeBook).catch(() => null);
+                if (refreshed) {
+                  setBoot((prev) =>
+                    prev
+                      ? {
+                          ...prev,
+                          chapters: refreshed.chapters,
+                          files: refreshed.files,
+                          volumeConfig: refreshed.volumeConfig || prev.volumeConfig,
+                        }
+                      : prev
+                  );
+                }
+                setActiveChapterKey(nextKey);
+                setActiveRelPath(rawRel);
+                setIsFinal(false);
+                setIsDoc(false);
+                setContent(text);
+                setSavedContent(text);
+                setBaselineContent(text);
+                showToast(`已自动识别为新章并写入 ${rawRel}`);
+                return;
+              } catch {
+                // fall through to editor load
+              }
+            }
             if (content.trim() && text.trim() !== content.trim()) {
               openDiffReviewFromTexts({
                 beforeText: content,

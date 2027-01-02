@@ -192,8 +192,12 @@ export const RightAiDock = forwardRef<RightAiDockHandle, RightAiDockProps>(funct
   const [tab, setTab] = useState<'antigravity' | 'gemini'>('antigravity');
   const [input, setInput] = useState('');
   const [composerMode, setComposerMode] = useState<'chat' | 'draft'>(activeIsDraft ? 'chat' : 'draft');
-  const [draftTarget, setDraftTarget] = useState<'next' | 'current'>(activeIsDraft ? 'current' : 'next');
+  const [draftTarget, setDraftTarget] = useState<'next' | 'current'>('next');
   const [confirmPromptDraft, setConfirmPromptDraft] = useState('');
+
+  useEffect(() => {
+    if (!activeIsDraft) setDraftTarget('next');
+  }, [activeIsDraft]);
   const autoRelayRef = useRef(autoRelay);
   autoRelayRef.current = autoRelay;
 

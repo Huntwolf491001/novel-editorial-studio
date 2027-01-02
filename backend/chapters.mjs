@@ -192,3 +192,173 @@ export function getNextDraftVersionPath(files, chapterKey, suffix = '') {
   }
   return `drafts/${chapterKey}_v${maxV + 1}.md`;
 }
+
+const CN_DIGIT_MAP = {
+  零: 0, 〇: 0,
+  一: 1, 壹: 1,
+  二: 2, 两: 2, 贰: 2,
+  三: 3, 叁: 3,
+  四: 4, 肆: 4,
+  五: 5, 伍: 5,
+  六: 6, 陆: 6,
+  七: 7, 柒: 7,
+  八: 8, 捌: 8,
+  九: 9, 玖: 9,
+};
+
+const CN_UNIT_MAP = {
+  十: 10, 拾: 10,
+  百: 100, 佰: 100,
+  千: 1000, 仟: 1000,
+};
+
+export function parseChineseNumber(raw) {
+  const s = String(raw || '').trim();
+  if (!s) return null;
+  if (/^\d+$/.test(s)) {
+    const n = Number(s);
+    return Number.isFinite(n) && n > 0 ? n : null;
+  }
+  let total = 0;
+  let current = 0;
+  let matched = false;
+  for (const ch of s) {
+    if (ch in CN_DIGIT_MAP) {
+      current = CN_DIGIT_MAP[ch];
+      matched = true;
+    } else if (ch in CN_UNIT_MAP) {
+      const unit = CN_UNIT_MAP[ch];
+      if (current === 0 && !matched && unit === 10) {
+        current = 1;
+      } else if (current === 0 && unit === 10) {
+        current = 1;
+      }
+      total += current * unit;
+      current = 0;
+      matched = true;
+    } else {
+      return null;
+    }
+  }
+  const result = total + current;
+  return matched && result > 0 ? result : null;
+}
+
+export function extractChapterNumberFromText(text) {
+  const lines = String(text || '')
+    .replace(/^\uFEFF/, '')
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean)
+    .slice(0, 2);
+
+  for (const line of lines) {
+    const cleaned = line.replace(/^[#>*\s【\[]+/, '').trim();
+    const mZh = cleaned.match(/^第\s*([0-9一二三四五六七八九十百千万两零〇]+)\s*章(?:\b|[\s:：\-–—·、]|$)/);
+    if (mZh) {
+      const num = parseChineseNumber(mZh[1]);
+      if (num) return { num, chapterKey: `ch${String(num).padStart(2, '0')}` };
+    }
+    const mEn = cleaned.match(/^(?:chapter|ch)\s*0*(\d{1,4})(?:\b|[\s:：\-–—]|$)/i);
+    if (mEn) {
+      const num = Number(mEn[1]);
+      if (Number.isFinite(num) && num > 0) return { num, chapterKey: `ch${String(num).padStart(2, '0')}` };
+    }
+  }
+  return null;
+}
+
+export function detectNewChapterIntent(userText) {
+  const s = String(userText || '').trim();
+  if (!s) return { isNewChapter: false, explicitNum: null, explicitKey: '' };
+
+  // Explicit chapter number with create/write/draft verb
+  const mVerbBefore = s.match(/(?:写|起草|开|生成|出|来写|开始写|继续写|撰写|推进到?)\s*第\s*([0-9一二三四五六七八九十百千两零〇]+)\s*章/);
+  const mVerbAfter = s.match(/第\s*([0-9一二三四五六七八九十百千两零〇]+)\s*章.{0,12}(?:开始写|起草|写出来|写吧|正文|初稿|prompt|开写)/i);
+  const mNum = mVerbBefore || mVerbAfter;
+  if (mNum) {
+    const num = parseChineseNumber(mNum[1]);
+    if (num) {
+      return {
+        isNewChapter: true,
+        explicitNum: num,
+        explicitKey: `ch${String(num).padStart(2, '0')}`,
+      };
+    }
+  }
+
+  // Relative next-chapter phrases
+  const hasRelativeNext =
+    /(?:写|开|起草|生成|开始|继续|推|来|出|准备).{0,6}(?:下一章|下章|新的一章|新一章|新章)/.test(s) ||
+    /^(?:下一章|新的一章|开新章|写下章|继续往下写)/.test(s);
+  if (hasRelativeNext) {
+    return { isNewChapter: true, explicitNum: null, explicitKey: '' };
+  }
+
+  return { isNewChapter: false, explicitNum: null, explicitKey: '' };
+}
+
+function quickBigramOverlap(a, b) {
+  const s1 = String(a || '').replace(/\s+/g, '').slice(0, 800);
+  const s2 = String(b || '').replace(/\s+/g, '').slice(0, 800);
+  if (s1.length < 4 || s2.length < 4) return 1;
+  const set1 = new Set();
+  for (let i = 0; i < s1.length - 1; i++) set1.add(s1.slice(i, i + 2));
+  let hits = 0;
+  let total = 0;
+  for (let i = 0; i < s2.length - 1; i++) {
+    total++;
+    if (set1.has(s2.slice(i, i + 2))) hits++;
+  }
+  return total > 0 ? hits / total : 0;
+}
+
+export function resolveDraftTargetChapterKey({
+  files,
+  requestedKey = '',
+  draftText = '',
+  userRequest = '',
+  forceNewChapter = false,
+  currentFileContent = '',
+  isCurrentFinal = false,
+  isCurrentDoc = false,
+}) {
+  const finals = Array.isArray(files?.finals) ? files.finals : [];
+  const drafts = Array.isArray(files?.drafts) ? files.drafts : [];
+  const isFinalized = (k) => finals.some((f) => String(f.chapterKey || deriveChapterKey(f.name)).toLowerCase() === String(k || '').toLowerCase());
+  const existsAsSaved = (k) =>
+    isFinalized(k) ||
+    drafts.some((f) => String(f.chapterKey || deriveChapterKey(f.name)).toLowerCase() === String(k || '').toLowerCase());
+
+  const intent = detectNewChapterIntent(userRequest);
+  if (intent.explicitKey) {
+    if (!isFinalized(intent.explicitKey)) {
+      return { chapterKey: intent.explicitKey, isNewChapter: true, reason: 'user_explicit_chapter' };
+    }
+    return { chapterKey: computeNextChapterKey(files).chapterKey, isNewChapter: true, reason: 'explicit_already_final' };
+  }
+
+  const heading = extractChapterNumberFromText(draftText);
+  if (heading?.chapterKey) {
+    if (heading.chapterKey.toLowerCase() !== String(requestedKey || '').toLowerCase() && !isFinalized(heading.chapterKey)) {
+      return { chapterKey: heading.chapterKey, isNewChapter: true, reason: 'draft_heading' };
+    }
+  }
+
+  const placeholderKey = !requestedKey || ['auto', 'doc', 'ch_new'].includes(String(requestedKey));
+  if (forceNewChapter || intent.isNewChapter || placeholderKey || isCurrentFinal || isCurrentDoc) {
+    return { chapterKey: computeNextChapterKey(files).chapterKey, isNewChapter: true, reason: 'auto_advance' };
+  }
+
+  // Content divergence check: completely different full chapter pasted/grabbed while old draft is open
+  const draftCjk = (String(draftText || '').match(/[\u4e00-\u9fff]/g) || []).length;
+  const curCjk = (String(currentFileContent || '').match(/[\u4e00-\u9fff]/g) || []).length;
+  if (draftCjk >= 500 && curCjk >= 400 && existsAsSaved(requestedKey)) {
+    const overlap = quickBigramOverlap(currentFileContent, draftText);
+    if (overlap < 0.12) {
+      return { chapterKey: computeNextChapterKey(files).chapterKey, isNewChapter: true, reason: 'content_diverged' };
+    }
+  }
+
+  return { chapterKey: requestedKey, isNewChapter: false, reason: 'same_chapter' };
+}

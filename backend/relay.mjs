@@ -8,7 +8,13 @@
 
 import fs from 'node:fs';
 import { isQuotaExhaustedError, runAgyPrompt } from './agy.mjs';
-import { computeNextChapterKey, getNextDraftVersionPath } from './chapters.mjs';
+import {
+  computeNextChapterKey,
+  detectNewChapterIntent,
+  extractChapterNumberFromText,
+  getNextDraftVersionPath,
+  resolveDraftTargetChapterKey,
+} from './chapters.mjs';
 import { readVolumeConfig, saveVolumeConfig } from './volumes.mjs';
 import { callDeepseekApi } from './deepseek.mjs';
 import { runChoreLlm, shouldUseDeepseekForChore } from './chore-router.mjs';
@@ -1066,16 +1072,43 @@ export function createRelayOrchestrator({
     };
   }
 
-  function attachChapterToLastVolume(repoPath, book, chapterKey) {
+  function assignChapterToBestVolume(repoPath, book, chapterKey) {
     try {
       const vc = readVolumeConfig(repoPath, book);
-      if (!vc?.volumes || vc.volumes.length === 0) return;
       const normKey = String(chapterKey || '').toLowerCase();
       if (!normKey) return;
-      const exists = vc.volumes.some((v) => Array.isArray(v.chapterKeys) && v.chapterKeys.includes(normKey));
-      if (exists) return;
-      const next = vc.volumes.map((v, idx) =>
-        idx === vc.volumes.length - 1
+
+      const vols = Array.isArray(vc?.volumes) ? vc.volumes : [];
+      if (vols.length === 0) {
+        saveVolumeConfig(repoPath, book, {
+          volumes: [{ id: 'vol_1', title: '第一卷', rangeStart: 1, rangeEnd: null, chapterKeys: [] }],
+        });
+        return;
+      }
+
+      if (vols.some((v) => Array.isArray(v.chapterKeys) && v.chapterKeys.some((k) => String(k).toLowerCase() === normKey))) {
+        return;
+      }
+
+      const m = normKey.match(/(\d{1,5})/);
+      const chNum = m ? Number(m[1]) : null;
+      if (chNum !== null) {
+        const coveredByRange = vols.some(
+          (v) =>
+            (v.rangeStart !== null || v.rangeEnd !== null) &&
+            (v.rangeStart === null || chNum >= v.rangeStart) &&
+            (v.rangeEnd === null || chNum <= v.rangeEnd)
+        );
+        if (coveredByRange) return;
+      }
+
+      let targetIdx = 0;
+      if (chNum !== null) {
+        const maxRangeEnd = Math.max(...vols.map((v) => (typeof v.rangeEnd === 'number' ? v.rangeEnd : -1)));
+        if (maxRangeEnd >= 0 && chNum > maxRangeEnd) targetIdx = vols.length - 1;
+      }
+      const next = vols.map((v, idx) =>
+        idx === targetIdx
           ? { ...v, chapterKeys: [...(v.chapterKeys || []), normKey] }
           : v
       );
@@ -1162,9 +1195,21 @@ export function createRelayOrchestrator({
       appendChat(book, 'gemini', makeMsg('assistant', combined, { kind: 'draft', model: part2Res.model, templateMode: 'E' }));
 
       if (!state.autoRelay) {
+        const combinedFiles = listBookFiles(repoPath, book);
+        const rawRelPath = getNextDraftVersionPath(combinedFiles, chapterKey, 'raw');
+        saveBookFile(repoPath, book, rawRelPath, combined, { normalize: true });
+        assignChapterToBestVolume(repoPath, book, chapterKey);
+        broadcast('editor-load', {
+          book,
+          chapterKey,
+          relPath: rawRelPath,
+          content: combined,
+          prescan: null,
+          liveEditing: false,
+        });
         activeRun = null;
-        setStatus({ running: false, stage: 'done', message: '模板 E 上下半场初稿已完成', book, chapterKey });
-        return { ok: true, writerPrompt, draftText: combined, chapterKey };
+        setStatus({ running: false, stage: 'done', message: `模板 E 初稿已写入 ${rawRelPath}（自动接力已关闭）`, book, chapterKey });
+        return { ok: true, writerPrompt, draftText: combined, chapterKey, rawRelPath };
       }
       return await continueFromGeminiDraft({ book, chapterKey, draftText: combined, abortController, quotaMode: effectiveQuota });
     }
@@ -1193,9 +1238,22 @@ export function createRelayOrchestrator({
     appendChat(book, 'gemini', makeMsg('assistant', gmRes.text, { kind: 'draft', model: gmRes.model }));
 
     if (!state.autoRelay) {
+      const normalized = normalizeNovelText(gmRes.text, { trailingNewline: false });
+      const curFiles = listBookFiles(repoPath, book);
+      const rawRelPath = getNextDraftVersionPath(curFiles, chapterKey, 'raw');
+      saveBookFile(repoPath, book, rawRelPath, normalized, { normalize: true });
+      assignChapterToBestVolume(repoPath, book, chapterKey);
+      broadcast('editor-load', {
+        book,
+        chapterKey,
+        relPath: rawRelPath,
+        content: normalized,
+        prescan: null,
+        liveEditing: false,
+      });
       activeRun = null;
-      setStatus({ running: false, stage: 'done', message: 'Gemini 初稿已生成（自动接力已关闭）', book, chapterKey });
-      return { ok: true, writerPrompt, draftText: gmRes.text, chapterKey };
+      setStatus({ running: false, stage: 'done', message: `Gemini 初稿已写入 ${rawRelPath}（自动接力已关闭）`, book, chapterKey });
+      return { ok: true, writerPrompt, draftText: normalized, chapterKey, rawRelPath };
     }
 
     return await continueFromGeminiDraft({ book, chapterKey, draftText: gmRes.text, abortController, quotaMode: effectiveQuota });
@@ -1254,8 +1312,10 @@ export function createRelayOrchestrator({
     const repoPath = state.repoPath;
     const bookConfig = readBookConfig(repoPath, book);
     const files = listBookFiles(repoPath, book);
+    const intent = detectNewChapterIntent(userRequest);
     const shouldAutoAdvance =
       Boolean(autoNewChapter) ||
+      intent.isNewChapter ||
       !chapterKey ||
       chapterKey === 'auto' ||
       chapterKey === 'doc' ||
@@ -1265,15 +1325,16 @@ export function createRelayOrchestrator({
 
     let effectiveChapterKey = chapterKey;
     if (shouldAutoAdvance) {
-      const explicitNumMatch = String(userRequest || '').match(/第\s*(\d{1,4})\s*章/);
-      if (explicitNumMatch) {
-        const candidateKey = `ch${String(Number(explicitNumMatch[1])).padStart(2, '0')}`;
-        const alreadyFinal = files.finals.some((f) => f.chapterKey === candidateKey);
-        effectiveChapterKey = alreadyFinal ? computeNextChapterKey(files).chapterKey : candidateKey;
-      } else {
-        effectiveChapterKey = computeNextChapterKey(files).chapterKey;
-      }
-      attachChapterToLastVolume(repoPath, book, effectiveChapterKey);
+      const resolved = resolveDraftTargetChapterKey({
+        files,
+        requestedKey: chapterKey,
+        userRequest,
+        forceNewChapter: true,
+        isCurrentFinal: Boolean(editorContext?.isFinal),
+        isCurrentDoc: Boolean(editorContext?.isDoc),
+      });
+      effectiveChapterKey = resolved.chapterKey;
+      assignChapterToBestVolume(repoPath, book, effectiveChapterKey);
     }
     chapterKey = effectiveChapterKey;
 
@@ -1547,8 +1608,31 @@ export function createRelayOrchestrator({
   }
 
   async function resumeWithGeminiDraft({ book, chapterKey, text }) {
-    const targetBook = book || activeRun?.book || loadState().activeBook;
-    const targetChapter = chapterKey || activeRun?.chapterKey || 'ch_new';
+    const state = loadState();
+    const repoPath = state.repoPath;
+    const targetBook = activeRun?.book || book || state.activeBook;
+    const activeKey = activeRun?.chapterKey && !['auto', 'doc', 'ch_new'].includes(activeRun.chapterKey)
+      ? activeRun.chapterKey
+      : '';
+    let targetChapter = activeKey;
+    if (!targetChapter) {
+      const files = listBookFiles(repoPath, targetBook);
+      let currentFileContent = '';
+      try {
+        const matchDraft = files.drafts.find((d) => d.chapterKey === chapterKey);
+        if (matchDraft) currentFileContent = readBookFile(repoPath, targetBook, matchDraft.relPath).content;
+      } catch {
+        // ignore
+      }
+      const resolved = resolveDraftTargetChapterKey({
+        files,
+        requestedKey: chapterKey || 'ch_new',
+        draftText: text,
+        currentFileContent,
+      });
+      targetChapter = resolved.chapterKey;
+      if (resolved.isNewChapter) assignChapterToBestVolume(repoPath, targetBook, targetChapter);
+    }
     const abortController = activeRun?.abortController || new AbortController();
     appendChat(targetBook, 'gemini', makeMsg('assistant', text, { kind: 'draft', model: 'gemini-web' }));
     try {
@@ -2139,6 +2223,19 @@ export function createRelayOrchestrator({
   async function sendDirectChat({ book, target = 'antigravity', message, resetSession = false, editorContext = null }) {
     const state = loadState();
     const repoPath = state.repoPath;
+    const directIntent = detectNewChapterIntent(message);
+
+    // Smart auto-route: typing "写下一章 / 写第二章" in Antigravity chat triggers new-chapter relay automatically
+    if (target === 'antigravity' && directIntent.isNewChapter && !resetSession) {
+      return await startDraftRelay({
+        book,
+        chapterKey: directIntent.explicitKey || 'ch_new',
+        autoNewChapter: true,
+        userRequest: message,
+        cleanChat: Boolean(state.defaultCleanChat),
+        editorContext,
+      });
+    }
 
     if (resetSession) {
       updateBookDialogs(book, (bd) => {
@@ -2265,6 +2362,30 @@ export function createRelayOrchestrator({
         saveSessionId(book, 'geminiWriterSessionId', gmRes.sessionId);
         const msg = makeMsg('assistant', gmRes.text, { kind: 'direct', model: gmRes.model });
         appendChat(book, 'gemini', msg);
+        if (countCjkChars(gmRes.text) >= 400 && (directIntent.isNewChapter || extractChapterNumberFromText(gmRes.text))) {
+          const files = listBookFiles(repoPath, book);
+          const resolved = resolveDraftTargetChapterKey({
+            files,
+            requestedKey: editorContext?.chapterKey || 'ch_new',
+            draftText: gmRes.text,
+            userRequest: message,
+            currentFileContent: editorContext?.content || '',
+            isCurrentFinal: Boolean(editorContext?.isFinal),
+            isCurrentDoc: Boolean(editorContext?.isDoc),
+          });
+          const normalized = normalizeNovelText(gmRes.text, { trailingNewline: false });
+          const rawRelPath = getNextDraftVersionPath(files, resolved.chapterKey, 'raw');
+          saveBookFile(repoPath, book, rawRelPath, normalized, { normalize: true });
+          assignChapterToBestVolume(repoPath, book, resolved.chapterKey);
+          broadcast('editor-load', {
+            book,
+            chapterKey: resolved.chapterKey,
+            relPath: rawRelPath,
+            content: normalized,
+            prescan: null,
+            liveEditing: false,
+          });
+        }
         activeRun = null;
         setStatus({ running: false, stage: 'idle', message: '就绪', book, chapterKey: '' });
         return msg;
