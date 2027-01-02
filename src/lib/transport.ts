@@ -406,6 +406,38 @@ class StudioTransport {
     });
   }
 
+  async getMustHaveScenes(book: string): Promise<{ ok: boolean; items: import('../types/studio').MustHaveSceneItem[] }> {
+    return this.callHttp(`/api/book/must-have-scenes?book=${encodeURIComponent(book)}`);
+  }
+
+  async saveMustHaveScenes(
+    book: string,
+    items: import('../types/studio').MustHaveSceneItem[]
+  ): Promise<{ ok: boolean; items: import('../types/studio').MustHaveSceneItem[] }> {
+    return this.callHttp('/api/book/must-have-scenes', { method: 'POST', body: JSON.stringify({ book, items }) });
+  }
+
+  async scheduleMustHaveScenes(payload: {
+    book: string;
+    items: import('../types/studio').MustHaveSceneItem[];
+    instruction?: string;
+  }): Promise<{ ok: boolean; items: import('../types/studio').MustHaveSceneItem[]; scheduledCount: number }> {
+    return this.callHttp('/api/book/must-have-scenes/schedule', { method: 'POST', body: JSON.stringify(payload) });
+  }
+
+  async scaffoldBookStructure(payload: {
+    book: string;
+    mode: 'new_volume' | 'existing_volume';
+    targetVolumeId?: string;
+    newVolumeTitle?: string;
+    startChapter: number;
+    chapterCount: number;
+    direction?: string;
+    overwriteExistingOutlines?: boolean;
+  }): Promise<import('../types/studio').ScaffoldStructureResult> {
+    return this.callHttp('/api/book/scaffold-structure', { method: 'POST', body: JSON.stringify(payload) });
+  }
+
   async finalizeChapter(payload: {
     book: string;
     chapterKey?: string;

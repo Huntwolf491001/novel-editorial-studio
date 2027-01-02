@@ -4,7 +4,14 @@ import http from 'node:http';
 import path from 'node:path';
 import { checkAgyStatus, FALLBACK_AGY_MODELS, getAgyUsage, listAgyModels } from './agy.mjs';
 import { buildChapterTree } from './chapters.mjs';
-import { materializeBookBlueprint, runCocreateTurn } from './cocreate.mjs';
+import {
+  materializeBookBlueprint,
+  readBookMustHaveScenes,
+  rescheduleMustHaveScenes,
+  runCocreateTurn,
+  saveBookMustHaveScenes,
+  scaffoldBookStructure,
+} from './cocreate.mjs';
 import {
   buildCarryoverContext,
   findTranscriptPath,
@@ -1268,6 +1275,67 @@ export function createStudioHttpServer({
           const result = await initBook({ repoPath, ...body });
           updateState((s) => ({ ...s, activeBook: result.slug }));
           sendJson(res, 200, result);
+          return;
+        }
+
+        if (pathname === '/api/book/must-have-scenes' && method === 'GET') {
+          const slug = reqUrl.searchParams.get('book') || state.activeBook;
+          sendJson(res, 200, { ok: true, items: readBookMustHaveScenes(repoPath, slug) });
+          return;
+        }
+
+        if (pathname === '/api/book/must-have-scenes' && method === 'POST') {
+          const body = await readJsonBody(req);
+          const slug = body.book || state.activeBook;
+          const items = saveBookMustHaveScenes(repoPath, slug, body.items || []);
+          sendJson(res, 200, { ok: true, items });
+          return;
+        }
+
+        if (pathname === '/api/book/must-have-scenes/schedule' && method === 'POST') {
+          const body = await readJsonBody(req);
+          const slug = body.book || state.activeBook;
+          const result = await rescheduleMustHaveScenes({
+            repoPath,
+            slug,
+            agyModel: state.agyModel,
+            orchestrator: {
+              planner: state.orchestratorPlanner || '',
+              executor: state.orchestratorExecutor || '',
+            },
+            agyPath: state.agyPath,
+            items: Array.isArray(body.items) ? body.items : null,
+            instruction: String(body.instruction || ''),
+          });
+          if (cachedAgyStatus?.installed) refreshAgyUsageBg(state.agyPath, true);
+          sendJson(res, 200, result);
+          return;
+        }
+
+        if (pathname === '/api/book/scaffold-structure' && method === 'POST') {
+          const body = await readJsonBody(req);
+          const slug = body.book || state.activeBook;
+          const result = await scaffoldBookStructure({
+            repoPath,
+            slug,
+            agyModel: state.agyModel,
+            orchestrator: {
+              planner: state.orchestratorPlanner || '',
+              executor: state.orchestratorExecutor || '',
+            },
+            agyPath: state.agyPath,
+            mode: body.mode || 'new_volume',
+            targetVolumeId: String(body.targetVolumeId || ''),
+            newVolumeTitle: String(body.newVolumeTitle || ''),
+            startChapter: Number(body.startChapter) || 1,
+            chapterCount: Number(body.chapterCount) || 8,
+            direction: String(body.direction || ''),
+            overwriteExistingOutlines: Boolean(body.overwriteExistingOutlines),
+          });
+          const files = listBookFiles(repoPath, slug);
+          const chapters = buildChapterTree(files, state.chapterLinks?.[slug] || {});
+          if (cachedAgyStatus?.installed) refreshAgyUsageBg(state.agyPath, true);
+          sendJson(res, 200, { ...result, chapters, files });
           return;
         }
 

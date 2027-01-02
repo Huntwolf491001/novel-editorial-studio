@@ -32,6 +32,7 @@ import { SnapshotModal } from './components/SnapshotModal';
 import { StoryBiblePatchModal } from './components/StoryBiblePatchModal';
 import { KnowledgeBaseModal } from './components/KnowledgeBaseModal';
 import { VolumeManagerModal } from './components/VolumeManagerModal';
+import { BookPlannerModal } from './components/BookPlannerModal';
 import { ImportManuscriptModal } from './components/ImportManuscriptModal';
 import { SplitChapterModal } from './components/SplitChapterModal';
 import { FinalizeTitleModal } from './components/FinalizeTitleModal';
@@ -127,6 +128,7 @@ export default function App() {
   const [showBookPacks, setShowBookPacks] = useState(false);
   const [showKbModal, setShowKbModal] = useState(false);
   const [showVolumeModal, setShowVolumeModal] = useState(false);
+  const [bookPlanner, setBookPlanner] = useState<{ tab: 'vinegar' | 'scaffold'; volumeId?: string } | null>(null);
   const [showImportModal, setShowImportModal] = useState(false);
   const [showAudit, setShowAudit] = useState(false);
   const [showSnapshots, setShowSnapshots] = useState(false);
@@ -1451,6 +1453,7 @@ export default function App() {
         onOpenKnowledge={() => setShowKbModal(true)}
         onOpenImport={() => setShowImportModal(true)}
         onOpenVolumes={() => setShowVolumeModal(true)}
+        onOpenBookPlanner={() => setBookPlanner({ tab: 'vinegar' })}
         onOpenAudit={() => setShowAudit(true)}
         onNewChapter={() => handleNewChapter(null)}
         onRenameChapter={
@@ -1607,6 +1610,7 @@ export default function App() {
           onSaveVolumes={handleSaveVolumes}
           onNewChapter={handleNewChapter}
           onStartDraftChapter={(chKey, volId) => handleNewChapter(volId, chKey)}
+          onOpenVolumeScaffold={(volId) => setBookPlanner({ tab: 'scaffold', volumeId: volId })}
           onOpenSettings={() => setShowSettings(true)}
         />
 
@@ -2299,6 +2303,44 @@ export default function App() {
           initialVolumes={boot.volumeConfig?.volumes || []}
           onSave={handleSaveVolumes}
           onClose={() => setShowVolumeModal(false)}
+        />
+      )}
+
+      {bookPlanner && boot.activeBook && (
+        <BookPlannerModal
+          book={boot.activeBook}
+          bookTitle={boot.bookConfig?.title || boot.activeBook}
+          volumes={boot.volumeConfig?.volumes || []}
+          suggestedStartChapter={
+            Math.max(
+              0,
+              ...(boot.chapters || []).map((c) => {
+                const m = String(c.chapterKey || '').match(/^ch(\d{1,4})/i);
+                return m ? Number(m[1]) : 0;
+              })
+            ) + 1
+          }
+          initialTab={bookPlanner.tab}
+          initialVolumeId={bookPlanner.volumeId}
+          onBibleUpdated={async () => {
+            if (activeRelPath === 'story_bible.md') {
+              await openFile(boot.activeBook, 'story_bible.md', '', false);
+            }
+          }}
+          onStructureUpdated={(res) => {
+            setBoot((prev) =>
+              prev
+                ? {
+                    ...prev,
+                    chapters: res.chapters,
+                    files: res.files,
+                    volumeConfig: res.volumeConfig,
+                  }
+                : prev
+            );
+          }}
+          onToast={showToast}
+          onClose={() => setBookPlanner(null)}
         />
       )}
 

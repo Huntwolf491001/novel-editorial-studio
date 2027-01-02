@@ -44,6 +44,7 @@ interface TopBarProps {
   onOpenKnowledge: () => void;
   onOpenImport: () => void;
   onOpenVolumes: () => void;
+  onOpenBookPlanner?: () => void;
   onOpenAudit: () => void;
   onRenameBook?: () => void;
   onDeleteBook?: () => void;
@@ -92,6 +93,7 @@ export function TopBar({
   onOpenKnowledge,
   onOpenImport,
   onOpenVolumes,
+  onOpenBookPlanner,
   onOpenAudit,
   onRenameBook,
   onDeleteBook,
@@ -235,6 +237,12 @@ export function TopBar({
                 <span className="menubar-icon"><Layers size={13} /></span>
                 <span className="menubar-label">管理分卷…</span>
               </button>
+              {onOpenBookPlanner && (
+                <button className="menubar-item" disabled={!activeBook} onClick={() => run(onOpenBookPlanner)}>
+                  <span className="menubar-icon"><Sparkles size={13} /></span>
+                  <span className="menubar-label">大纲规划与饺子醋…</span>
+                </button>
+              )}
               <button className="menubar-item" onClick={() => run(onOpenAudit)}>
                 <span className="menubar-icon"><BarChart3 size={13} /></span>
                 <span className="menubar-label">全书质量体检…</span>

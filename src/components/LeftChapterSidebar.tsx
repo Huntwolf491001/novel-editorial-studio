@@ -64,6 +64,7 @@ interface LeftChapterSidebarProps {
   onSaveVolumes: (volumes: VolumeDef[]) => Promise<void>;
   onNewChapter: (volumeId?: string | null) => void;
   onStartDraftChapter?: (chapterKey: string, volumeId?: string | null) => void;
+  onOpenVolumeScaffold?: (volumeId: string) => void;
   onOpenSettings: () => void;
 }
 
@@ -100,6 +101,7 @@ export function LeftChapterSidebar({
   onSaveVolumes,
   onNewChapter,
   onStartDraftChapter,
+  onOpenVolumeScaffold,
   onOpenSettings,
 }: LeftChapterSidebarProps) {
   const [filter, setFilter] = useState<'all' | 'final' | 'draft'>('all');
@@ -169,6 +171,16 @@ export function LeftChapterSidebar({
         icon: <Layers size={12} />,
         onClick: onOpenVolumeManager,
       },
+      ...(isRealVol && onOpenVolumeScaffold
+        ? [
+            {
+              key: 'scaffold-vol',
+              label: '补建本卷后续章节细纲…',
+              icon: <Sparkles size={12} color="var(--accent)" />,
+              onClick: () => onOpenVolumeScaffold(vol.id),
+            },
+          ]
+        : []),
       { key: 'sep1', label: '', separator: true },
       {
         key: 'expand-all',

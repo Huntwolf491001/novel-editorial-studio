@@ -10,12 +10,12 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { runAgyPrompt } from './agy.mjs';
-import { initBook, resolveBookDir } from './core.mjs';
+import { initBook, listBookFiles, readBookConfig, resolveBookDir } from './core.mjs';
 import { exportBookKnowledgeBundle, listKbDocs, readKbDoc } from './knowledge.mjs';
-import { saveBookMemory } from './memory.mjs';
+import { readBookMemory, saveBookMemory } from './memory.mjs';
 import { resolveBookPackBundle } from './packs.mjs';
 import { loadState, updateBookDialogs } from './state.mjs';
-import { saveVolumeConfig } from './volumes.mjs';
+import { readVolumeConfig, saveVolumeConfig } from './volumes.mjs';
 
 function extractTag(text, tag) {
   const re = new RegExp(`<${tag}>([\\s\\S]*?)<\\/${tag}>`, 'i');
@@ -422,5 +422,353 @@ export async function materializeBookBlueprint({
     blueprintSummary: blueprint.oneLinePitch || `《${title}》共创完成`,
     volumeCount: normalizedVols.length,
     plannedChapterCount: writtenOutlines.length,
+  };
+}
+
+function parseJsonArrayTag(raw, tag) {
+  const str = extractTag(raw, tag);
+  if (!str) return null;
+  const cleaned = str.replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/, '').trim();
+  try {
+    const parsed = JSON.parse(cleaned);
+    return Array.isArray(parsed) ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+export function readBookMustHaveScenes(repoPath, slug) {
+  const bookDir = resolveBookDir(repoPath, slug);
+  const biblePath = path.join(bookDir, 'story_bible.md');
+  if (!fs.existsSync(biblePath)) return [];
+  const raw = fs.readFileSync(biblePath, 'utf-8').replace(/^\uFEFF/, '').replace(/\r\n/g, '\n');
+  const headingMatch = raw.match(/^#{2,3}\s+[^\n]*饺子醋[^\n]*\n/m);
+  if (!headingMatch) return [];
+  const start = headingMatch.index + headingMatch[0].length;
+  const rest = raw.slice(start);
+  const endMatch = rest.search(/\n(?:#{2,3}\s+|---\s*$)/m);
+  const section = endMatch !== -1 ? rest.slice(0, endMatch) : rest;
+
+  const items = [];
+  for (const line of section.split('\n')) {
+    const t = line.trim();
+    if (!t.startsWith('-')) continue;
+    let body = t.slice(1).trim();
+    let done = false;
+    const cbMatch = body.match(/^\[([ xX])\]\s*(.*)$/);
+    if (cbMatch) {
+      done = cbMatch[1].toLowerCase() === 'x';
+      body = cbMatch[2].trim();
+    }
+    let targetVolume = '';
+    let targetChapter = '';
+    let placement = '自由安排';
+    let detail = body;
+    let setup = '';
+
+    // Extract optional trailing setup note
+    const setupMatch = detail.match(/（前置铺垫：([^）]+)）\s*$/);
+    if (setupMatch) {
+      setup = setupMatch[1].trim();
+      detail = detail.slice(0, setupMatch.index).trim();
+    }
+
+    // Format A: **第一卷 · ch08**（第一卷高潮）：详情
+    const fmtA = detail.match(/^\*\*([^*]+)\*\*(?:（([^）]+)）)?[：:]\s*(.*)$/);
+    if (fmtA) {
+      const head = fmtA[1].trim();
+      if (fmtA[2]) placement = fmtA[2].trim();
+      detail = fmtA[3].trim();
+      if (/^\[([^\]]+)\]$/.test(head)) {
+        placement = head.slice(1, -1).trim() || placement;
+      } else if (head !== '待排期') {
+        const parts = head.split(/\s*[·・/]\s*/).map((s) => s.trim()).filter(Boolean);
+        targetVolume = parts[0] || '';
+        targetChapter = parts[1] || '';
+      }
+    } else {
+      // Format B: [开篇前3章] 详情
+      const fmtB = detail.match(/^\[([^\]]+)\][：:\s]*(.*)$/);
+      if (fmtB) {
+        placement = fmtB[1].trim() || '自由安排';
+        detail = fmtB[2].trim();
+      }
+    }
+
+    if (!detail) continue;
+    items.push({
+      id: `mh_${items.length}_${Math.random().toString(36).slice(2, 6)}`,
+      placement,
+      detail,
+      targetVolume,
+      targetChapter,
+      setup,
+      done,
+    });
+  }
+  return items;
+}
+
+export function saveBookMustHaveScenes(repoPath, slug, items = []) {
+  const bookDir = resolveBookDir(repoPath, slug);
+  const biblePath = path.join(bookDir, 'story_bible.md');
+  const existing = fs.existsSync(biblePath)
+    ? fs.readFileSync(biblePath, 'utf-8').replace(/^\uFEFF/, '').replace(/\r\n/g, '\n')
+    : `# ${slug} 故事圣经\n`;
+
+  const cleanItems = (Array.isArray(items) ? items : [])
+    .map((it, idx) => ({
+      id: String(it?.id || `mh_${idx}_${Math.random().toString(36).slice(2, 6)}`),
+      placement: String(it?.placement || '自由安排').trim() || '自由安排',
+      detail: String(it?.detail || '').replace(/[\r\n]+/g, ' ').trim(),
+      targetVolume: String(it?.targetVolume || '').replace(/[\r\n*]+/g, ' ').trim(),
+      targetChapter: String(it?.targetChapter || '').replace(/[\r\n*]+/g, ' ').trim(),
+      setup: String(it?.setup || '').replace(/[\r\n]+/g, ' ').trim(),
+      done: Boolean(it?.done),
+    }))
+    .filter((it) => it.detail.length > 0);
+
+  const lines = cleanItems.map((it) => {
+    const cb = it.done ? '[x]' : '[ ]';
+    const where = [it.targetVolume, it.targetChapter].filter(Boolean).join(' · ') || '待排期';
+    const setupPart = it.setup ? `（前置铺垫：${it.setup}）` : '';
+    return `- ${cb} **${where}**（${it.placement}）：${it.detail}${setupPart}`;
+  });
+  const body = lines.length > 0 ? lines.join('\n') : '- （暂无待排期的必写名场面）';
+
+  let nextRaw;
+  const headingMatch = existing.match(/^#{2,3}\s+[^\n]*饺子醋[^\n]*\n/m);
+  if (headingMatch) {
+    const start = headingMatch.index + headingMatch[0].length;
+    const rest = existing.slice(start);
+    const endMatch = rest.search(/\n(?:#{2,3}\s+|---\s*$)/m);
+    if (endMatch !== -1) {
+      nextRaw = `${existing.slice(0, start)}${body}\n${rest.slice(endMatch)}`;
+    } else {
+      nextRaw = `${existing.slice(0, start)}${body}\n`;
+    }
+  } else {
+    nextRaw = `${existing.trimEnd()}\n\n---\n\n### 核心「饺子醋」名场面与落点排期\n${body}\n`;
+  }
+
+  atomicWrite(biblePath, nextRaw);
+  return cleanItems;
+}
+
+export async function rescheduleMustHaveScenes({
+  repoPath,
+  slug,
+  agyRunner = runAgyPrompt,
+  agyModel = '',
+  orchestrator = null,
+  agyPath = '',
+  items = null,
+  instruction = '',
+  directSchedule = null,
+}) {
+  const currentItems = Array.isArray(items) && items.length > 0 ? items : readBookMustHaveScenes(repoPath, slug);
+  const validItems = currentItems.filter((it) => String(it?.detail || '').trim().length > 0);
+  if (validItems.length === 0) {
+    throw new Error('请先至少添加一条「饺子醋」必写名场面');
+  }
+
+  let schedule = directSchedule;
+  if (!schedule) {
+    const bookDir = resolveBookDir(repoPath, slug);
+    const biblePath = path.join(bookDir, 'story_bible.md');
+    const bibleText = fs.existsSync(biblePath)
+      ? fs.readFileSync(biblePath, 'utf-8').replace(/^\uFEFF/, '').slice(0, 3600)
+      : '';
+    const volCfg = readVolumeConfig(repoPath, slug);
+    const files = listBookFiles(repoPath, slug);
+    const mem = readBookMemory(repoPath, slug);
+
+    const prompt = [
+      `你是资深中文小说总编。请根据以下书籍大纲、分卷和进度，把监制指定的「饺子醋」必写名场面合理排期到具体的卷与章节，并写明简短的前置铺垫。`,
+      `【严格输出格式】仅输出 JSON 数组，包裹在 <MUST_HAVE_SCHEDULE>...</MUST_HAVE_SCHEDULE> 内：`,
+      `[{"index": 0, "targetVolume": "第一卷", "targetChapter": "ch08", "setup": "一句话前置铺垫"}]`,
+      '',
+      volCfg.volumes?.length
+        ? `【当前分卷】\n${volCfg.volumes.map((v) => `- ${v.title}（范围 ${v.rangeStart ?? '?'}~${v.rangeEnd ?? '?'}）`).join('\n')}`
+        : '',
+      `【已有进度】定稿 ${files.finals.length} 章，草稿 ${files.drafts.length} 份，细纲 ${files.outlines.length} 份`,
+      mem?.currentTime || mem?.currentLocation ? `【当前记忆锚点】${mem.currentTime || ''} / ${mem.currentLocation || ''}` : '',
+      bibleText ? `\n【故事圣经节选】\n${bibleText}` : '',
+      '',
+      `【待排期「饺子醋」列表】`,
+      validItems
+        .map((it, idx) => `${idx}. [${it.placement || '自由安排'}] ${it.detail}${it.done ? '（已写完）' : ''}`)
+        .join('\n'),
+      instruction.trim() ? `\n【监制补充排期要求】${instruction.trim()}` : '',
+    ]
+      .filter(Boolean)
+      .join('\n');
+
+    const res = await agyRunner({
+      prompt,
+      cwd: repoPath,
+      model: agyModel,
+      orchestrator: orchestrator || undefined,
+      customPath: agyPath,
+      allowTools: false,
+    });
+    schedule = parseJsonArrayTag(res.text, 'MUST_HAVE_SCHEDULE') || [];
+  }
+
+  let scheduledCount = 0;
+  const merged = validItems.map((it, idx) => {
+    const hit = Array.isArray(schedule)
+      ? schedule.find((s) => Number(s?.index) === idx)
+      : null;
+    if (!hit) return it;
+    scheduledCount++;
+    return {
+      ...it,
+      targetVolume: String(hit.targetVolume || it.targetVolume || '').trim(),
+      targetChapter: String(hit.targetChapter || it.targetChapter || '').trim(),
+      setup: String(hit.setup || it.setup || '').trim(),
+    };
+  });
+
+  const saved = saveBookMustHaveScenes(repoPath, slug, merged);
+  return { ok: true, items: saved, scheduledCount };
+}
+
+export async function scaffoldBookStructure({
+  repoPath,
+  slug,
+  agyRunner = runAgyPrompt,
+  agyModel = '',
+  orchestrator = null,
+  agyPath = '',
+  mode = 'new_volume',
+  targetVolumeId = '',
+  newVolumeTitle = '',
+  startChapter = 1,
+  chapterCount = 8,
+  direction = '',
+  overwriteExistingOutlines = false,
+  directPlan = null,
+}) {
+  const bookDir = resolveBookDir(repoPath, slug);
+  const count = Math.max(1, Math.min(30, Number(chapterCount) || 8));
+  const startNum = Math.max(1, Number(startChapter) || 1);
+  const endNum = startNum + count - 1;
+  const volCfg = readVolumeConfig(repoPath, slug);
+  const existingVols = Array.isArray(volCfg.volumes) ? volCfg.volumes.map((v) => ({ ...v, chapterKeys: [...(v.chapterKeys || [])] })) : [];
+
+  let plan = directPlan;
+  if (!plan) {
+    const biblePath = path.join(bookDir, 'story_bible.md');
+    const voicesPath = path.join(bookDir, 'character_voices.md');
+    const bibleText = fs.existsSync(biblePath)
+      ? fs.readFileSync(biblePath, 'utf-8').replace(/^\uFEFF/, '').slice(0, 4000)
+      : '';
+    const voicesText = fs.existsSync(voicesPath)
+      ? fs.readFileSync(voicesPath, 'utf-8').replace(/^\uFEFF/, '').slice(0, 1600)
+      : '';
+    const cfg = readBookConfig(repoPath, slug);
+    const scenes = readBookMustHaveScenes(repoPath, slug);
+    const mem = readBookMemory(repoPath, slug);
+
+    const prompt = [
+      `你是资深中文小说总编。请为已有书籍《${cfg?.title || slug}》补建第 ${startNum} 章到第 ${endNum} 章（共 ${count} 章）的章节细纲框架。`,
+      mode === 'existing_volume' && targetVolumeId
+        ? `本次是在已有分卷中续建后续章节。`
+        : `本次需要新开一个后续分卷${newVolumeTitle ? `（卷名参考：${newVolumeTitle}）` : ''}。`,
+      `【严格输出格式】仅输出 JSON 对象，包裹在 <STRUCTURE_PLAN>...</STRUCTURE_PLAN> 内：`,
+      `{
+  "newVolume": {"id": "vol_${existingVols.length + 1}", "title": "第 ${existingVols.length + 1} 卷 · 卷名", "rangeStart": ${startNum}, "rangeEnd": ${endNum}},
+  "outlines": [
+    {"chapterKey": "ch${String(startNum).padStart(2, '0')}", "title": "第 ${startNum} 章 · 标题", "content": "# 第 ${startNum} 章细纲\\n- 视角：...\\n- 核心冲突与代价：...\\n- 章尾钩子：..."}
+  ],
+  "storyBibleAppend": "可选：本卷/本阶段的一句话总梗概"
+}`,
+      '',
+      direction.trim() ? `【监制指定本批剧情走向】\n${direction.trim()}` : '',
+      scenes.length > 0
+        ? `【需照顾的核心「饺子醋」名场面】\n${scenes.filter((s) => !s.done).map((s) => `- [${s.targetVolume || '待排'} ${s.targetChapter || ''}] ${s.detail}`).join('\n')}`
+        : '',
+      mem?.currentTime || mem?.currentLocation ? `【当前记忆锚点】${mem.currentTime || ''} / ${mem.currentLocation || ''}` : '',
+      bibleText ? `\n【故事圣经节选】\n${bibleText}` : '',
+      voicesText ? `\n【角色声纹节选】\n${voicesText}` : '',
+    ]
+      .filter(Boolean)
+      .join('\n');
+
+    const res = await agyRunner({
+      prompt,
+      cwd: repoPath,
+      model: agyModel,
+      orchestrator: orchestrator || undefined,
+      customPath: agyPath,
+      allowTools: false,
+    });
+    plan = parseJsonObjectTag(res.text, 'STRUCTURE_PLAN');
+    if (!plan) {
+      throw new Error('AI 未能返回合法的 JSON 结构规划，请重试');
+    }
+  }
+
+  const createdOutlines = [];
+  const skippedOutlines = [];
+  const rawOutlines = Array.isArray(plan.outlines) ? plan.outlines : [];
+  for (let i = 0; i < Math.min(rawOutlines.length, count); i++) {
+    const out = rawOutlines[i];
+    const key = normalizeChapterKey(out?.chapterKey, startNum + i);
+    const rel = `outlines/${key}.md`;
+    const abs = path.join(bookDir, rel);
+    if (fs.existsSync(abs) && !overwriteExistingOutlines) {
+      skippedOutlines.push(rel);
+      continue;
+    }
+    const outTitle = String(out?.title || `第 ${startNum + i} 章`).trim();
+    const rawBody = String(out?.content || '').trim();
+    const finalBody = rawBody
+      ? (rawBody.startsWith('#') ? rawBody : `# ${outTitle}\n\n${rawBody}`)
+      : `# ${outTitle}\n\n（待补本章细纲）`;
+    atomicWrite(abs, finalBody + '\n');
+    createdOutlines.push(rel);
+  }
+
+  // Update volumes.json cleanly
+  const nextVols = existingVols;
+  if (mode === 'existing_volume' && targetVolumeId) {
+    const target = nextVols.find((v) => v.id === targetVolumeId);
+    if (target) {
+      target.rangeStart = target.rangeStart === null ? startNum : Math.min(target.rangeStart, startNum);
+      target.rangeEnd = target.rangeEnd === null ? endNum : Math.max(target.rangeEnd, endNum);
+    }
+  } else {
+    const nv = plan.newVolume || {};
+    const volId = String(nv.id || `vol_${Date.now().toString(36)}`).replace(/[^a-zA-Z0-9_-]/g, '_');
+    const title = String(newVolumeTitle || nv.title || `第 ${nextVols.length + 1} 卷`).trim();
+    nextVols.push({
+      id: nextVols.some((v) => v.id === volId) ? `vol_${nextVols.length + 1}_${Date.now().toString(36).slice(-3)}` : volId,
+      title,
+      rangeStart: startNum,
+      rangeEnd: endNum,
+      chapterKeys: [],
+    });
+  }
+  const volumeConfig = saveVolumeConfig(repoPath, slug, { volumes: nextVols });
+
+  // Append phase summary to story_bible.md if provided
+  const bibleAppend = String(plan.storyBibleAppend || '').trim();
+  if (bibleAppend) {
+    const biblePath = path.join(bookDir, 'story_bible.md');
+    const existing = fs.existsSync(biblePath)
+      ? fs.readFileSync(biblePath, 'utf-8').replace(/^\uFEFF/, '')
+      : `# ${slug} 故事圣经\n`;
+    const head = `### 第 ${startNum}–${endNum} 章阶段规划`;
+    atomicWrite(biblePath, `${existing.trimEnd()}\n\n${head}\n${bibleAppend}\n`);
+  }
+
+  return {
+    ok: true,
+    createdOutlines,
+    skippedOutlines,
+    volumeConfig,
+    summary: `已补建 ${createdOutlines.length} 章待写细纲${skippedOutlines.length ? `（跳过 ${skippedOutlines.length} 章已有细纲）` : ''}`,
   };
 }

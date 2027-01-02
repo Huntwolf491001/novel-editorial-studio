@@ -41,8 +41,23 @@ export interface StylePackInfo {
 }
 
 export interface MustHaveSceneItem {
+  id?: string;
   placement: string;
   detail: string;
+  targetVolume?: string;
+  targetChapter?: string;
+  setup?: string;
+  done?: boolean;
+}
+
+export interface ScaffoldStructureResult {
+  ok: boolean;
+  createdOutlines: string[];
+  skippedOutlines: string[];
+  volumeConfig: VolumeConfig;
+  chapters: ChapterBanner[];
+  files: BookFiles;
+  summary: string;
 }
 
 export interface CocreateFinalizeResult {
