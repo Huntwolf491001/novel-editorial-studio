@@ -714,6 +714,9 @@ export function CenterEditor({
             <span style={{ marginLeft: 8, color: 'var(--text-secondary)', fontSize: 11.5 }}>
               接受 {acceptedCount} · 保留 {keptCount} · 待确认 {pendingCount}
             </span>
+            <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 2 }}>
+              原文仍安全保留，切换其他章节不会丢失本页审核进度
+            </div>
           </div>
           <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap', alignItems: 'center' }}>
             <button className="btn btn-ghost btn-sm" onClick={() => setOnlyChanges((v) => !v)} title="只显示修改段落及前后文">

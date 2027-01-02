@@ -59,7 +59,7 @@ export function FinalizeTitleModal({ info, onConfirm, onClose }: FinalizeTitleMo
                 style={{ flex: 'none', padding: '4px 10px' }}
                 onClick={() => setFilename(`${info.nextSeq}.md`)}
               >
-                仅用序号（{info.nextSeq}）
+                仅用序号（第 {Number(info.nextSeq) || info.nextSeq} 章）
               </button>
               {info.suggestedTitles.map((title) => {
                 const candidate = `${info.nextSeq} - ${title}.md`;

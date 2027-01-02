@@ -151,6 +151,33 @@ export function extractTailSentences(text, count = 2) {
   return parts.slice(-count).join('');
 }
 
+function parseCnNumLite(raw) {
+  const s = String(raw || '').trim();
+  if (!s) return null;
+  if (/^\d+$/.test(s)) return Number(s);
+  const digits = { 零: 0, 〇: 0, 一: 1, 二: 2, 两: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9 };
+  const units = { 十: 10, 百: 100, 千: 1000 };
+  let total = 0;
+  let cur = 0;
+  let ok = false;
+  for (const ch of s) {
+    if (ch in digits) {
+      cur = digits[ch];
+      ok = true;
+    } else if (ch in units) {
+      const u = units[ch];
+      if (cur === 0 && u === 10) cur = 1;
+      total += cur * u;
+      cur = 0;
+      ok = true;
+    } else {
+      return null;
+    }
+  }
+  const res = total + cur;
+  return ok && res > 0 ? res : null;
+}
+
 /**
  * Derive a chapter group key for grouping drafts like ch01_raw.md / ch01_v1.md / ch01_v2.md.
  */
@@ -161,9 +188,10 @@ export function deriveChapterKey(filename) {
     const num = String(Number(mCh[2])).padStart(2, '0');
     return mCh[3] ? `ch${num}_${mCh[3].toLowerCase()}` : `ch${num}`;
   }
-  const mCn = stem.match(/^第\s*(\d{1,4})\s*章/);
+  const mCn = stem.match(/^第\s*([0-9一二三四五六七八九十百千万两零〇]+)\s*章/);
   if (mCn) {
-    return `ch${String(Number(mCn[1])).padStart(2, '0')}`;
+    const num = parseCnNumLite(mCn[1]);
+    if (num) return `ch${String(num).padStart(2, '0')}`;
   }
   const mNum = stem.match(/^(\d{1,4})(?:\s*[-–—_\s]|$)/);
   if (mNum) {

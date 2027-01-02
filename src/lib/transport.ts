@@ -67,6 +67,7 @@ export interface StudioEvents {
     savedRelPath: string;
     sourceLabel?: string;
     targetFinalFilename?: string;
+    userContent?: string;
     diff: { summary: ReviewSession['summary']; hunks: ReviewSession['hunks'] };
   }) => void;
   onReviewPassed?: (info: { book: string; chapterKey: string; finalRelPath: string; content: string; cjkChars: number }) => void;

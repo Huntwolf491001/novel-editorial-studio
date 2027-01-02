@@ -117,7 +117,63 @@ export default function App() {
   const [relayStatus, setRelayStatus] = useState<RelayStatus>(IDLE_RELAY);
   const [streamingAg, setStreamingAg] = useState('');
   const [streamingGm, setStreamingGm] = useState('');
-  const [reviewSession, setReviewSession] = useState<ReviewSession | null>(null);
+  const PENDING_REVIEWS_KEY = 'moshu_pending_reviews_v1';
+  const makeReviewKey = (book: string, relPath: string) => `${book}::${relPath.replace(/\\/g, '/')}`;
+  const [reviewSessions, setReviewSessions] = useState<Record<string, ReviewSession>>(() => {
+    try {
+      const raw = localStorage.getItem(PENDING_REVIEWS_KEY);
+      if (!raw) return {};
+      const parsed = JSON.parse(raw);
+      return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+    } catch {
+      return {};
+    }
+  });
+  const reviewSessionsRef = useRef(reviewSessions);
+  useEffect(() => {
+    reviewSessionsRef.current = reviewSessions;
+    try {
+      const keys = Object.keys(reviewSessions);
+      const trimmed =
+        keys.length > 20
+          ? Object.fromEntries(keys.slice(-20).map((k) => [k, reviewSessions[k]]))
+          : reviewSessions;
+      localStorage.setItem(PENDING_REVIEWS_KEY, JSON.stringify(trimmed));
+    } catch {
+      // ignore localStorage quota errors
+    }
+  }, [reviewSessions]);
+
+  const activeReviewKey = boot?.activeBook && activeRelPath ? makeReviewKey(boot.activeBook, activeRelPath) : '';
+  const reviewSession = activeReviewKey ? reviewSessions[activeReviewKey] || null : null;
+
+  const setFileReviewSession = useCallback((book: string, relPath: string, session: ReviewSession | null) => {
+    if (!book || !relPath) return;
+    const key = makeReviewKey(book, relPath);
+    setReviewSessions((prev) => {
+      if (!session) {
+        if (!(key in prev)) return prev;
+        const next = { ...prev };
+        delete next[key];
+        return next;
+      }
+      return { ...prev, [key]: { ...session, book } };
+    });
+  }, []);
+
+  const clearFileReviewSession = useCallback((book: string, relPath: string) => {
+    setFileReviewSession(book, relPath, null);
+  }, [setFileReviewSession]);
+
+  const pendingReviewRelPaths = useMemo(() => {
+    const prefix = boot?.activeBook ? `${boot.activeBook}::` : '';
+    const out = new Set<string>();
+    if (!prefix) return out;
+    for (const k of Object.keys(reviewSessions)) {
+      if (k.startsWith(prefix)) out.add(k.slice(prefix.length));
+    }
+    return out;
+  }, [reviewSessions, boot?.activeBook]);
 
   // Side-by-side split reference drawer
   const [refSplitRelPath, setRefSplitRelPath] = useState<string | null>(null);
@@ -278,11 +334,12 @@ export default function App() {
         setActiveChapterKey(chapterKey && chapterKey !== 'doc' ? chapterKey : f.chapterKey);
         setIsFinal(f.isFinal);
         setIsDoc(docFlag);
-        setContent(f.content);
-        setSavedContent(f.content);
-        setBaselineContent(f.content);
+        const pending = reviewSessionsRef.current[makeReviewKey(book, f.relPath)];
+        const baseText = pending?.originalContent ?? f.content;
+        setContent(baseText);
+        setSavedContent(baseText);
+        setBaselineContent(baseText);
         setExternalUpdateNotice(null);
-        setReviewSession(null);
         setPrescan(null);
 
         // Check crash-recovery draft
@@ -466,7 +523,7 @@ export default function App() {
           setContent(info.content);
           setSavedContent(info.content);
           setBaselineContent(info.content);
-          setReviewSession(null);
+          clearFileReviewSession(info.book, info.relPath);
           setLiveAiEdit({ relPath: info.relPath, editCount: 0, stage: 'auditing' });
           const refreshed = await studio.refreshChapters(info.book).catch(() => null);
           if (refreshed) {
@@ -495,10 +552,11 @@ export default function App() {
           setContent(base);
           setSavedContent(base);
           setBaselineContent(base);
-          setReviewSession({
+          setFileReviewSession(info.book, info.relPath, {
             chapterKey: info.chapterKey,
             sourceLabel: `AI 审校修改（${info.relPath}）`,
             savedRelPath: info.relPath,
+            originalContent: base,
             summary: info.initialDiff.summary,
             hunks: info.initialDiff.hunks,
           });
@@ -508,7 +566,7 @@ export default function App() {
         setContent(info.content);
         setSavedContent(info.content);
         setBaselineContent(info.content);
-        setReviewSession(null);
+        clearFileReviewSession(info.book, info.relPath);
         showToast(`反重力原地审查完成，无须改动（${info.relPath}）`);
       },
       onEditorLivePatch: (info) => {
@@ -522,10 +580,12 @@ export default function App() {
       onReviewRevisions: (info) => {
         setLiveAiEdit(null);
         const changedCount = (info.diff.hunks || []).filter((h) => h.type !== 'equal').length;
-        setReviewSession({
+        const revBook = info.book || bootRef.current?.activeBook || '';
+        setFileReviewSession(revBook, info.savedRelPath, {
           chapterKey: info.chapterKey,
           sourceLabel: info.sourceLabel || info.savedRelPath,
           savedRelPath: info.savedRelPath,
+          originalContent: info.userContent,
           targetFinalFilename: info.targetFinalFilename || `${info.chapterKey}.md`,
           summary: info.diff.summary,
           hunks: info.diff.hunks,
@@ -534,7 +594,7 @@ export default function App() {
       },
       onReviewPassed: async (info) => {
         setLiveAiEdit(null);
-        setReviewSession(null);
+        if (info.book && activeRelPathRef.current) clearFileReviewSession(info.book, activeRelPathRef.current);
         setReadyToFinalize(null);
         setActiveRelPath(info.finalRelPath);
         setIsFinal(true);
@@ -551,7 +611,7 @@ export default function App() {
       },
       onReviewReadyToFinalize: (info) => {
         setLiveAiEdit(null);
-        setReviewSession(null);
+        if (info.book && info.savedRelPath) clearFileReviewSession(info.book, info.savedRelPath);
         setReadyToFinalize(info);
         showToast(`终审通过！请挑选或输入定稿章名入库 ${info.nextSeq}`);
       },
@@ -601,6 +661,15 @@ export default function App() {
               setActiveRelPath(res.newRelPath);
               setActiveChapterKey(res.newChapterKey);
             }
+            const oldRKey = makeReviewKey(boot.activeBook, res.oldRelPath);
+            const newRKey = makeReviewKey(boot.activeBook, res.newRelPath);
+            setReviewSessions((prev) => {
+              if (!(oldRKey in prev)) return prev;
+              const next = { ...prev };
+              next[newRKey] = { ...prev[oldRKey], savedRelPath: res.newRelPath, chapterKey: res.newChapterKey };
+              delete next[oldRKey];
+              return next;
+            });
             showToast(`已重命名为 ${res.newName}`);
           } catch (err) {
             showToast(`重命名失败：${(err as Error).message}`);
@@ -978,7 +1047,6 @@ export default function App() {
         setSavedContent('');
         setBaselineContent('');
         setPrescan(null);
-        setReviewSession(null);
         setLiveAiEdit(null);
         setExternalUpdateNotice(null);
         setAutosaveDraft(null);
@@ -1063,7 +1131,6 @@ export default function App() {
       setContent('');
       setSavedContent('');
       setBaselineContent('');
-      setReviewSession(null);
       setPrescan(null);
       showToast(`已创建新章 ${key}，请在右侧说出要求开始自动接力起草`);
     };
@@ -1225,15 +1292,33 @@ export default function App() {
   };
 
   const handleUpdateHunk = (id: string, patch: Partial<ReviewHunk>) => {
-    setReviewSession((prev) =>
-      prev ? { ...prev, hunks: prev.hunks.map((h) => (h.id === id ? { ...h, ...patch } : h)) } : null
-    );
+    if (!activeReviewKey) return;
+    setReviewSessions((prev) => {
+      const cur = prev[activeReviewKey];
+      if (!cur) return prev;
+      return {
+        ...prev,
+        [activeReviewKey]: {
+          ...cur,
+          hunks: cur.hunks.map((h) => (h.id === id ? { ...h, ...patch } : h)),
+        },
+      };
+    });
   };
 
   const handleBulkDecision = (decision: 'accept' | 'keep') => {
-    setReviewSession((prev) =>
-      prev ? { ...prev, hunks: prev.hunks.map((h) => (h.type === 'equal' ? h : { ...h, decision })) } : null
-    );
+    if (!activeReviewKey) return;
+    setReviewSessions((prev) => {
+      const cur = prev[activeReviewKey];
+      if (!cur) return prev;
+      return {
+        ...prev,
+        [activeReviewKey]: {
+          ...cur,
+          hunks: cur.hunks.map((h) => (h.type === 'equal' ? h : { ...h, decision })),
+        },
+      };
+    });
   };
 
   const openDiffReviewFromTexts = useCallback(
@@ -1270,10 +1355,11 @@ export default function App() {
           showToast('对比无差异，无需修改');
           return;
         }
-        setReviewSession({
+        setFileReviewSession(boot.activeBook, relPath, {
           chapterKey,
           sourceLabel,
           savedRelPath: relPath,
+          originalContent: beforeText,
           targetFinalFilename: `${chapterKey}.md`,
           summary: d.summary,
           hunks,
@@ -1292,7 +1378,7 @@ export default function App() {
     const merged = mergeReviewHunks(reviewSession.hunks, pendingFallback);
     const preservedFinal = reviewSession.targetFinalFilename || `${reviewSession.chapterKey}.md`;
     setContent(merged);
-    setReviewSession(null);
+    clearFileReviewSession(boot.activeBook, reviewSession.savedRelPath || activeRelPath);
 
     if (mode === 'edit' || mode === 'accept_all_edit') {
       const saveTarget = reviewSession.savedRelPath || activeRelPath;
@@ -1553,6 +1639,7 @@ export default function App() {
 
       <div className="workspace">
         <LeftChapterSidebar
+          pendingReviewRelPaths={pendingReviewRelPaths}
           visible={showLeft}
           width={leftWidth}
           chapters={boot.chapters}
@@ -1747,11 +1834,15 @@ export default function App() {
             onApplyReview={handleApplyReview}
             onCancelReview={async () => {
               const rs = reviewSession;
-              setReviewSession(null);
-              if (rs?.savedRelPath && !isFinal && !isDoc && boot?.activeBook && content.trim()) {
+              if (!rs || !boot?.activeBook) return;
+              const origText = rs.originalContent ?? mergeReviewHunks(rs.hunks, 'keep');
+              setContent(origText);
+              setSavedContent(origText);
+              clearFileReviewSession(boot.activeBook, rs.savedRelPath || activeRelPath);
+              if (rs.savedRelPath && !isFinal && !isDoc && origText.trim()) {
                 try {
-                  await studio.saveFile(boot.activeBook, rs.savedRelPath, content, { normalize: false });
-                  setSavedContent(content);
+                  await studio.saveFile(boot.activeBook, rs.savedRelPath, origText, { normalize: false });
+                  setSavedContent(origText);
                 } catch {
                   // ignore restore error
                 }

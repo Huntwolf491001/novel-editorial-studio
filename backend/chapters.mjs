@@ -7,7 +7,13 @@
 import { deriveChapterKey } from './format.mjs';
 
 function extractNumericOrder(str) {
-  const m = String(str || '').match(/(\d{1,5})/);
+  const s = String(str || '');
+  const mCn = s.match(/^第\s*([0-9一二三四五六七八九十百千两零〇]+)\s*章/);
+  if (mCn) {
+    const n = parseChineseNumber(mCn[1]);
+    if (n) return n;
+  }
+  const m = s.match(/(\d{1,5})/);
   return m ? Number(m[1]) : 999999;
 }
 
@@ -21,20 +27,29 @@ function versionRank(name) {
 }
 
 function formatChapterTitle(name, fallbackKey) {
-  const stem = String(name || '').replace(/\.(md|txt)$/i, '');
-  if (/^\d{1,4}\s*[-–—]/.test(stem)) {
-    return stem;
+  const stem = String(name || '').replace(/\.(md|txt)$/i, '').trim();
+  if (!stem) return fallbackKey || '';
+  const mPureNum = stem.match(/^0*(\d{1,4})$/);
+  if (mPureNum) {
+    return `第 ${Number(mPureNum[1])} 章`;
   }
-  const mCh = stem.match(/^ch(\d+)(?:_([a-z]))?/i);
+  const mNumTitle = stem.match(/^0*(\d{1,4})\s*[-–—]\s*(.+)$/);
+  if (mNumTitle) {
+    const num = Number(mNumTitle[1]);
+    const rest = mNumTitle[2].trim();
+    if (/^番外/.test(rest)) return `${mNumTitle[1]} - ${rest}`;
+    return `第 ${num} 章 · ${rest}`;
+  }
+  const mCh = stem.match(/^ch0*(\d+)(?:_([a-z]))?$/i);
   if (mCh) {
-    const num = String(Number(mCh[1]));
+    const num = Number(mCh[1]);
     return mCh[2] ? `第 ${num} 章（${mCh[2].toUpperCase()}）` : `第 ${num} 章`;
   }
   const mSpecial = stem.match(/^special_(\d+)_([a-z0-9]+)/i);
   if (mSpecial) {
     return `番外 · ${mSpecial[1]} ${mSpecial[2]}`;
   }
-  return fallbackKey || stem;
+  return stem;
 }
 
 export function buildChapterTree(files, chapterLinksForBook = {}) {

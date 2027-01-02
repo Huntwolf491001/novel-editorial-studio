@@ -1492,6 +1492,12 @@ button { cursor: pointer; }
   background: var(--accent-soft);
   color: var(--accent);
 }
+.asset-pill.pending-review {
+  background: var(--warn-soft);
+  color: var(--warn);
+  padding: 0 5px;
+  font-size: 9.5px;
+}
 
 .cocreate-md-bubble .md-doc {
   font-size: 12.5px;

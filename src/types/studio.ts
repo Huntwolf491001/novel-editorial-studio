@@ -653,6 +653,8 @@ export interface ReviewHunk {
 }
 
 export interface ReviewSession {
+  book?: string;
+  originalContent?: string;
   chapterKey: string;
   sourceLabel: string;
   savedRelPath: string;

@@ -123,3 +123,24 @@ test('parseChineseNumber, extractChapterNumberFromText, detectNewChapterIntent, 
     { chapterKey: 'ch02', isNewChapter: false, reason: 'same_chapter' }
   );
 });
+
+test('buildChapterTree formats final chapter titles consistently and never falls back to ch01', () => {
+  assert.equal(deriveChapterKey('第一章 钓鱼翻车.md'), 'ch01');
+  const tree = buildChapterTree({
+    finals: [
+      { name: '001.md', relPath: 'finals/001.md', group: 'final', chapterKey: 'ch01', mtimeMs: 1000 },
+      { name: '002 - 钓鱼翻车.md', relPath: 'finals/002 - 钓鱼翻车.md', group: 'final', chapterKey: 'ch02', mtimeMs: 1001 },
+      { name: 'ch03.md', relPath: 'finals/ch03.md', group: 'final', chapterKey: 'ch03', mtimeMs: 1002 },
+      { name: '第四章 旧钟停摆.md', relPath: 'finals/第四章 旧钟停摆.md', group: 'final', chapterKey: 'ch04', mtimeMs: 1003 },
+      { name: '序章.md', relPath: 'finals/序章.md', group: 'final', chapterKey: '序章', mtimeMs: 1004 },
+    ],
+    drafts: [],
+  });
+  const byRel = Object.fromEntries(tree.map((b) => [b.defaultFile.name, b]));
+  assert.equal(byRel['001.md'].title, '第 1 章');
+  assert.equal(byRel['002 - 钓鱼翻车.md'].title, '第 2 章 · 钓鱼翻车');
+  assert.equal(byRel['ch03.md'].title, '第 3 章');
+  assert.equal(byRel['第四章 旧钟停摆.md'].title, '第四章 旧钟停摆');
+  assert.equal(byRel['第四章 旧钟停摆.md'].sortOrder, 4);
+  assert.equal(byRel['序章.md'].title, '序章');
+});

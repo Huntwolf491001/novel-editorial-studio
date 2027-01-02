@@ -1588,11 +1588,14 @@ export function createStudioHttpServer({
           let updatedLinks = state.chapterLinks?.[slug] || {};
           if (resRen.group === 'finals') {
             const nextState = updateState((s) => {
-              const links = s.chapterLinks?.[slug];
-              if (links) {
-                for (const [k, v] of Object.entries(links)) {
-                  if (v === resRen.oldName) links[k] = resRen.newName;
-                }
+              if (!s.chapterLinks) s.chapterLinks = {};
+              if (!s.chapterLinks[slug]) s.chapterLinks[slug] = {};
+              const links = s.chapterLinks[slug];
+              for (const [k, v] of Object.entries(links)) {
+                if (v === resRen.oldName) links[k] = resRen.newName;
+              }
+              if (resRen.oldChapterKey && resRen.oldChapterKey !== resRen.newChapterKey) {
+                links[resRen.oldChapterKey] = resRen.newName;
               }
               return s;
             });

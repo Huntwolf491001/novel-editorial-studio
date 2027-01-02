@@ -50,6 +50,7 @@ interface LeftChapterSidebarProps {
   volumeConfig?: VolumeConfig;
   sidebarPrefs: SidebarPrefs;
   activeRelPath: string;
+  pendingReviewRelPaths?: Set<string>;
   onSelectFile: (entry: BookFileEntry, chapterKey?: string) => void;
   onOpenOrCreateAsset: (chapter: ChapterNode, kind: 'outline' | 'prompt') => void;
   onOpenRefSplit: (relPath: string) => void;
@@ -87,6 +88,7 @@ export function LeftChapterSidebar({
   volumeConfig,
   sidebarPrefs,
   activeRelPath,
+  pendingReviewRelPaths,
   onSelectFile,
   onOpenOrCreateAsset,
   onOpenRefSplit,
@@ -219,6 +221,14 @@ export function LeftChapterSidebar({
         hint: ch.final.cjkChars ? `${(ch.final.cjkChars / 1000).toFixed(1)}k` : '',
         onClick: () => onSelectFile(ch.final!, ch.chapterKey),
       });
+      if (onRenameFile) {
+        items.push({
+          key: 'rename-top',
+          label: '重命名定稿（F2）',
+          icon: <Pencil size={12} />,
+          onClick: () => onRenameFile(ch.final!),
+        });
+      }
     } else if (ch.drafts[0]) {
       items.push({
         key: 'open-latest',
@@ -457,6 +467,9 @@ export function LeftChapterSidebar({
                     ) : (
                       vol.chapters.map((ch) => {
                         const isOpen = Boolean(expandedChs[ch.id]);
+                        const hasPendingReview = Boolean(
+                          pendingReviewRelPaths && ch.versions.some((v) => pendingReviewRelPaths.has(v.relPath))
+                        );
                         const isRowActive =
                           ch.versions.some((v) => v.relPath === activeRelPath) ||
                           ch.outline?.relPath === activeRelPath ||
@@ -479,6 +492,14 @@ export function LeftChapterSidebar({
                               </button>
                               <span className="chapter-title">{ch.title}</span>
                               <div className="chapter-indicators">
+                                {hasPendingReview && (
+                                  <span
+                                    className="asset-pill pending-review"
+                                    title="该章有未处理的 AI 修改，点击即可继续逐条确认（切换章节不会丢失）"
+                                  >
+                                    待确认
+                                  </span>
+                                )}
                                 {ch.outline && (
                                   <span className="asset-pill outline" title="已有本章细纲（点左侧箭头展开查看）">纲</span>
                                 )}
