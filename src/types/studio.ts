@@ -58,6 +58,7 @@ export interface ScaffoldStructureResult {
   chapters: ChapterBanner[];
   files: BookFiles;
   summary: string;
+  engine?: string;
 }
 
 export interface CocreateFinalizeResult {
@@ -69,6 +70,7 @@ export interface CocreateFinalizeResult {
   blueprintSummary: string;
   volumeCount?: number;
   plannedChapterCount?: number;
+  engine?: string;
 }
 
 export interface BookFileEntry {
@@ -497,6 +499,7 @@ export interface StudioState {
   deepseekModel?: string;
   hasDeepseekApiKey?: boolean;
   deepseekApiKeyMasked?: string;
+  deepseekForChores?: boolean;
   autoHandoffOnQuota?: boolean;
   quotaFallbackTarget?: 'gemini_web' | 'deepseek';
   localPromptAssembly?: boolean;

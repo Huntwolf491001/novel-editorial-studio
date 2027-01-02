@@ -10,6 +10,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { runAgyPrompt } from './agy.mjs';
+import { runChoreLlm } from './chore-router.mjs';
 import { initBook, listBookFiles, readBookConfig, resolveBookDir } from './core.mjs';
 import { exportBookKnowledgeBundle, listKbDocs, readKbDoc } from './knowledge.mjs';
 import { readBookMemory, saveBookMemory } from './memory.mjs';
@@ -198,8 +199,9 @@ export async function materializeBookBlueprint({
   const bundle = resolveBookPackBundle(repoPath, { packs, style_pack: stylePack });
   const scenesBlock = formatMustHaveScenes(mustHaveScenes);
 
-  // 2. Ask Antigravity to synthesize structured blueprint (unless passed directly by test/caller)
+  // 2. Ask DeepSeek (chore router) or Antigravity to synthesize structured blueprint
   let blueprint = directBlueprint;
+  let choreEngine = directBlueprint ? 'direct' : 'antigravity';
   if (!blueprint) {
     const convText = formatConversation(conversation);
     const synthPrompt = [
@@ -241,14 +243,17 @@ export async function materializeBookBlueprint({
       .filter(Boolean)
       .join('\n\n');
 
-    const res = await agyRunner({
+    const res = await runChoreLlm({
       prompt: synthPrompt,
       cwd: repoPath,
-      model: agyModel,
+      agyModel,
       orchestrator: orchestrator || undefined,
-      customPath: agyPath,
-      allowTools: false,
+      agyPath,
+      temperature: 0.3,
+      maxTokens: 5000,
+      agyRunner,
     });
+    choreEngine = res.engine;
     blueprint = parseJsonObjectTag(res.text, 'BOOK_BLUEPRINT') || {
       oneLinePitch: premise || `《${title}》`,
       volumes: [{ id: 'vol_1', title: '第一卷 · 起局', rangeStart: 1, rangeEnd: 30 }],
@@ -422,6 +427,7 @@ export async function materializeBookBlueprint({
     blueprintSummary: blueprint.oneLinePitch || `《${title}》共创完成`,
     volumeCount: normalizedVols.length,
     plannedChapterCount: writtenOutlines.length,
+    engine: choreEngine,
   };
 }
 
@@ -573,6 +579,7 @@ export async function rescheduleMustHaveScenes({
   }
 
   let schedule = directSchedule;
+  let choreEngine = directSchedule ? 'direct' : 'antigravity';
   if (!schedule) {
     const bookDir = resolveBookDir(repoPath, slug);
     const biblePath = path.join(bookDir, 'story_bible.md');
@@ -604,14 +611,17 @@ export async function rescheduleMustHaveScenes({
       .filter(Boolean)
       .join('\n');
 
-    const res = await agyRunner({
+    const res = await runChoreLlm({
       prompt,
       cwd: repoPath,
-      model: agyModel,
+      agyModel,
       orchestrator: orchestrator || undefined,
-      customPath: agyPath,
-      allowTools: false,
+      agyPath,
+      temperature: 0.3,
+      maxTokens: 2400,
+      agyRunner,
     });
+    choreEngine = res.engine;
     schedule = parseJsonArrayTag(res.text, 'MUST_HAVE_SCHEDULE') || [];
   }
 
@@ -631,7 +641,7 @@ export async function rescheduleMustHaveScenes({
   });
 
   const saved = saveBookMustHaveScenes(repoPath, slug, merged);
-  return { ok: true, items: saved, scheduledCount };
+  return { ok: true, items: saved, scheduledCount, engine: choreEngine };
 }
 
 export async function scaffoldBookStructure({
@@ -658,6 +668,7 @@ export async function scaffoldBookStructure({
   const existingVols = Array.isArray(volCfg.volumes) ? volCfg.volumes.map((v) => ({ ...v, chapterKeys: [...(v.chapterKeys || [])] })) : [];
 
   let plan = directPlan;
+  let choreEngine = directPlan ? 'direct' : 'antigravity';
   if (!plan) {
     const biblePath = path.join(bookDir, 'story_bible.md');
     const voicesPath = path.join(bookDir, 'character_voices.md');
@@ -696,14 +707,17 @@ export async function scaffoldBookStructure({
       .filter(Boolean)
       .join('\n');
 
-    const res = await agyRunner({
+    const res = await runChoreLlm({
       prompt,
       cwd: repoPath,
-      model: agyModel,
+      agyModel,
       orchestrator: orchestrator || undefined,
-      customPath: agyPath,
-      allowTools: false,
+      agyPath,
+      temperature: 0.45,
+      maxTokens: 5500,
+      agyRunner,
     });
+    choreEngine = res.engine;
     plan = parseJsonObjectTag(res.text, 'STRUCTURE_PLAN');
     if (!plan) {
       throw new Error('AI 未能返回合法的 JSON 结构规划，请重试');
@@ -769,6 +783,7 @@ export async function scaffoldBookStructure({
     createdOutlines,
     skippedOutlines,
     volumeConfig,
-    summary: `已补建 ${createdOutlines.length} 章待写细纲${skippedOutlines.length ? `（跳过 ${skippedOutlines.length} 章已有细纲）` : ''}`,
+    engine: choreEngine,
+    summary: `已补建 ${createdOutlines.length} 章待写细纲${skippedOutlines.length ? `（跳过 ${skippedOutlines.length} 章已有细纲）` : ''}${choreEngine === 'deepseek' ? '（DeepSeek）' : ''}`,
   };
 }

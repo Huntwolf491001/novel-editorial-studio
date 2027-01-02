@@ -101,6 +101,7 @@ export function createDefaultState() {
     deepseekApiKey: '',
     deepseekBaseUrl: 'https://api.deepseek.com',
     deepseekModel: 'deepseek-chat',
+    deepseekForChores: true,
     autoHandoffOnQuota: true,
     quotaFallbackTarget: 'gemini_web', // gemini_web | deepseek
     localPromptAssembly: false,
@@ -162,6 +163,7 @@ function readRawState() {
       deepseekApiKey: typeof parsed.deepseekApiKey === 'string' ? parsed.deepseekApiKey : '',
       deepseekBaseUrl: typeof parsed.deepseekBaseUrl === 'string' && parsed.deepseekBaseUrl.trim() ? parsed.deepseekBaseUrl.trim() : def.deepseekBaseUrl,
       deepseekModel: typeof parsed.deepseekModel === 'string' && parsed.deepseekModel.trim() ? parsed.deepseekModel.trim() : def.deepseekModel,
+      deepseekForChores: parsed.deepseekForChores !== false,
       autoHandoffOnQuota: parsed.autoHandoffOnQuota !== false,
       quotaFallbackTarget: ['gemini_web', 'deepseek'].includes(parsed.quotaFallbackTarget) ? parsed.quotaFallbackTarget : def.quotaFallbackTarget,
       localPromptAssembly: Boolean(parsed.localPromptAssembly),
@@ -515,6 +517,7 @@ export function sanitizeStateForPublic(state) {
     deepseekBaseUrl: state.deepseekBaseUrl || 'https://api.deepseek.com',
     deepseekModel: state.deepseekModel || 'deepseek-chat',
     hasDeepseekApiKey: Boolean(state.deepseekApiKey && state.deepseekApiKey.trim().length > 0),
+    deepseekForChores: state.deepseekForChores !== false,
     autoHandoffOnQuota: state.autoHandoffOnQuota !== false,
     quotaFallbackTarget: ['gemini_web', 'deepseek'].includes(state.quotaFallbackTarget) ? state.quotaFallbackTarget : 'gemini_web',
     localPromptAssembly: Boolean(state.localPromptAssembly),

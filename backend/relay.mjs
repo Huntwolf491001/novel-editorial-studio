@@ -11,6 +11,7 @@ import { isQuotaExhaustedError, runAgyPrompt } from './agy.mjs';
 import { computeNextChapterKey, getNextDraftVersionPath } from './chapters.mjs';
 import { readVolumeConfig, saveVolumeConfig } from './volumes.mjs';
 import { callDeepseekApi } from './deepseek.mjs';
+import { runChoreLlm, shouldUseDeepseekForChore } from './chore-router.mjs';
 import {
   appendStyleLearning,
   computeNextFinalSeq,
@@ -2455,29 +2456,37 @@ export function createRelayOrchestrator({
     try {
       const info = getActiveSessionInfo(book, 'antigravity');
       const streamId = `stream_imp_${Date.now()}`;
-      const agRes = await agyRunner({
-        prompt: consumeCarryover(book, 'antigravity', prompt),
+      const useDs = shouldUseDeepseekForChore(state);
+      if (useDs) {
+        setStatus({ running: true, stage: 'antigravity_prompting', message: 'DeepSeek 正在排查改动影响（省反重力额度）…', book, chapterKey });
+      }
+      const res = await runChoreLlm({
+        prompt: useDs ? prompt : consumeCarryover(book, 'antigravity', prompt),
         cwd: repoPath,
-        model: state.agyModel,
-        ...getAgyOrchestratorOpts(state),
-        customPath: state.agyPath,
+        state,
+        agyModel: state.agyModel,
+        orchestrator: getAgyOrchestratorOpts(state).orchestrator,
+        agyPath: state.agyPath,
         resumeSessionId: info.sessionId,
-        allowTools: false,
+        temperature: 0.3,
+        maxTokens: 2800,
+        agyRunner,
+        deepseekRunner,
         signal: abortController.signal,
-        onToolStep: makeToolStepHandler(book, chapterKey, state.agyModel),
         onChunk: (text) => broadcast('chat-chunk', { book, lane: 'antigravity', id: streamId, text }),
       });
-      saveSessionId(book, 'agySessionId', agRes.sessionId);
-      const patchText = extractTag(agRes.text, 'BIBLE_PATCH');
+      if (res.sessionId) saveSessionId(book, 'agySessionId', res.sessionId);
+      const patchText = extractTag(res.text, 'BIBLE_PATCH');
       const biblePatch = patchText ? { chapterKey, patch: patchText } : null;
-      const msg = makeMsg('assistant', agRes.text, {
+      const msg = makeMsg('assistant', res.text, {
         kind: 'impact_report',
+        engine: res.engine,
         ...(biblePatch ? { biblePatch } : {}),
       });
       appendChat(book, 'antigravity', msg);
       activeRun = null;
-      setStatus({ running: false, stage: 'done', message: `联动排查完成（共分析 ${diff.count} 处修改）`, book, chapterKey });
-      return { ok: true, message: msg, biblePatch, editCount: diff.count };
+      setStatus({ running: false, stage: 'done', message: `联动排查完成（共分析 ${diff.count} 处修改${res.engine === 'deepseek' ? ' · DeepSeek' : ''}）`, book, chapterKey });
+      return { ok: true, message: msg, biblePatch, editCount: diff.count, engine: res.engine };
     } catch (err) {
       const quotaHit = handleAgyFailure(err, {
         kind: 'analyze_impact',
@@ -2529,17 +2538,21 @@ export function createRelayOrchestrator({
       `<BIBLE_PATCH>### ${chapterKey} 定稿状态更新\n- ...</BIBLE_PATCH>`,
     ].join('\n');
 
-    const res = await agyRunner({
+    const res = await runChoreLlm({
       prompt,
       cwd: repoPath,
-      model: state.agyModel,
-      ...getAgyOrchestratorOpts(state),
-      customPath: state.agyPath,
-      allowTools: false,
-      onToolStep: makeToolStepHandler(book, chapterKey, state.agyModel),
+      state,
+      agyModel: state.agyModel,
+      orchestrator: getAgyOrchestratorOpts(state).orchestrator,
+      agyPath: state.agyPath,
+      temperature: 0.25,
+      maxTokens: 2000,
+      agyRunner,
+      deepseekRunner,
     });
     return {
       ok: true,
+      engine: res.engine,
       summary: extractTag(res.text, 'SUMMARY') || `${chapterKey} 状态增量建议`,
       patch: extractTag(res.text, 'BIBLE_PATCH') || res.text.trim(),
     };
@@ -2563,17 +2576,21 @@ export function createRelayOrchestrator({
       `<DISTILLED_RULES>- **规则标题**：正向可执行说明（可附简短好例子）</DISTILLED_RULES>`,
     ].join('\n');
 
-    const res = await agyRunner({
+    const res = await runChoreLlm({
       prompt,
       cwd: repoPath,
-      model: state.agyModel,
-      ...getAgyOrchestratorOpts(state),
-      customPath: state.agyPath,
-      allowTools: false,
-      onToolStep: makeToolStepHandler(book, '', state.agyModel),
+      state,
+      agyModel: state.agyModel,
+      orchestrator: getAgyOrchestratorOpts(state).orchestrator,
+      agyPath: state.agyPath,
+      temperature: 0.3,
+      maxTokens: 1600,
+      agyRunner,
+      deepseekRunner,
     });
     return {
       ok: true,
+      engine: res.engine,
       rules: extractTag(res.text, 'DISTILLED_RULES') || res.text.trim(),
     };
   }
@@ -2928,9 +2945,15 @@ export function createRelayOrchestrator({
     const hasDeepseek = Boolean(state.deepseekApiKey && state.deepseekApiKey.trim());
     let chosenEngine = engine;
     if (chosenEngine !== 'deepseek' && chosenEngine !== 'antigravity') {
-      if (state.editorEngine === 'deepseek') chosenEngine = 'deepseek';
-      else if (state.editorEngine === 'antigravity') chosenEngine = 'antigravity';
-      else chosenEngine = hasDeepseek ? 'deepseek' : 'antigravity';
+      if (mode === 'critique' && shouldUseDeepseekForChore(state)) {
+        chosenEngine = 'deepseek';
+      } else if (state.editorEngine === 'deepseek') {
+        chosenEngine = 'deepseek';
+      } else if (state.editorEngine === 'antigravity') {
+        chosenEngine = 'antigravity';
+      } else {
+        chosenEngine = hasDeepseek ? 'deepseek' : 'antigravity';
+      }
     }
     if (chosenEngine === 'deepseek' && !hasDeepseek) {
       throw new Error('未配置 DeepSeek API Key，请切换到反重力或先在设置中填写 Key');

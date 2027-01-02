@@ -155,6 +155,7 @@ export function SettingsModal({ state, agyStatus, bridge, onClose, onSaved, onTo
   const [clearDeepseekKey, setClearDeepseekKey] = useState(false);
   const [deepseekBaseUrl, setDeepseekBaseUrl] = useState(state.deepseekBaseUrl || 'https://api.deepseek.com');
   const [deepseekModel, setDeepseekModel] = useState(state.deepseekModel || 'deepseek-chat');
+  const [deepseekForChores, setDeepseekForChores] = useState(state.deepseekForChores !== false);
   const [autoHandoffOnQuota, setAutoHandoffOnQuota] = useState(state.autoHandoffOnQuota !== false);
   const [quotaFallbackTarget, setQuotaFallbackTarget] = useState<'gemini_web' | 'deepseek'>(state.quotaFallbackTarget === 'deepseek' ? 'deepseek' : 'gemini_web');
   const [localPromptAssembly, setLocalPromptAssembly] = useState(Boolean(state.localPromptAssembly));
@@ -238,6 +239,7 @@ export function SettingsModal({ state, agyStatus, bridge, onClose, onSaved, onTo
         editorEngine,
         deepseekBaseUrl: deepseekBaseUrl.trim() || 'https://api.deepseek.com',
         deepseekModel: deepseekModel.trim() || 'deepseek-chat',
+        deepseekForChores,
         autoHandoffOnQuota,
         quotaFallbackTarget: 'gemini_web',
         localPromptAssembly,
@@ -546,6 +548,13 @@ export function SettingsModal({ state, agyStatus, bridge, onClose, onSaved, onTo
                     <input className="input" value={deepseekBaseUrl} onChange={(e) => setDeepseekBaseUrl(e.target.value)} />
                   </div>
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 9 }}>
+                    <label className="setting-toggle-row">
+                      <span>杂活累活自动分流给 DeepSeek（强力省反重力额度）</span>
+                      <input type="checkbox" checked={deepseekForChores} onChange={(e) => setDeepseekForChores(e.target.checked)} />
+                    </label>
+                    <div style={{ fontSize: 11, color: 'var(--text-muted)', lineHeight: 1.55, marginTop: -4 }}>
+                      自动交给 DeepSeek：开书落盘 JSON、补建分卷与待写细纲、饺子醋排期、圣经增量补丁、错题蒸馏、改动影响排查、选中段仅点评、交接总结。保留给反重力：创意共创、主执笔 Prompt、初稿精修与终审、局部改写。
+                    </div>
                     <label className="setting-toggle-row">
                       <span>反重力额度耗尽时自动调用 DeepSeek 总结并无缝接管</span>
                       <input type="checkbox" checked={autoHandoffOnQuota} onChange={(e) => setAutoHandoffOnQuota(e.target.checked)} />

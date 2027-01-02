@@ -437,7 +437,17 @@ export function SelectionToolPopover({
                 onChange={(e) => setEngineChoice(e.target.value as 'auto' | 'antigravity' | 'deepseek')}
               >
                 <option value="auto">
-                  自动（{editorEngine === 'deepseek' ? 'DeepSeek' : editorEngine === 'antigravity' ? '反重力' : hasDeepseek ? 'DeepSeek' : '反重力'}）
+                  自动（
+                  {aiSubMode === 'critique' && hasDeepseek
+                    ? 'DeepSeek 省额度'
+                    : editorEngine === 'deepseek'
+                      ? 'DeepSeek'
+                      : editorEngine === 'antigravity'
+                        ? '反重力 高质改写'
+                        : hasDeepseek
+                          ? 'DeepSeek'
+                          : '反重力'}
+                  ）
                 </option>
                 <option value="antigravity">反重力</option>
                 {hasDeepseek && <option value="deepseek">DeepSeek</option>}

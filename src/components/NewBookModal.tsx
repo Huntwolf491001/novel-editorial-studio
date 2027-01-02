@@ -567,6 +567,7 @@ export function NewBookModal({
                   {(doneResult.volumeCount || doneResult.plannedChapterCount)
                     ? `（已建 ${doneResult.volumeCount || 1} 卷 / ${doneResult.plannedChapterCount || 0} 章细纲）`
                     : ''}
+                  {doneResult.engine === 'deepseek' ? ' · 落盘由 DeepSeek 完成，未耗反重力额度' : ''}
                 </span>
               </div>
               <div className="card" style={{ padding: '10px 12px', fontSize: 12 }}>

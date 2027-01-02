@@ -399,6 +399,9 @@ export function BookPlannerModal({
         </div>
 
         <div className="modal-footer">
+          <span style={{ fontSize: 11, color: 'var(--text-muted)', marginRight: 'auto' }}>
+            已配 DeepSeek Key 时，排期与批量建章会自动交由 DeepSeek 处理（省反重力额度）
+          </span>
           <button className="btn" onClick={onClose}>关闭</button>
           {tab === 'vinegar' ? (
             <>
