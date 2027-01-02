@@ -1048,7 +1048,8 @@ export function createStudioHttpServer({
           const apiKey = String(body.apiKey || '').trim() || state.deepseekApiKey || '';
           const baseUrl = String(body.baseUrl || '').trim() || state.deepseekBaseUrl || 'https://api.deepseek.com';
           const model = String(body.model || '').trim() || state.deepseekModel || 'deepseek-chat';
-          const result = await testDeepseekConnection({ apiKey, baseUrl, model });
+          const reasoningEffort = typeof body.reasoningEffort === 'string' ? body.reasoningEffort : state.deepseekReasoningEffort || '';
+          const result = await testDeepseekConnection({ apiKey, baseUrl, model, reasoningEffort });
           sendJson(res, 200, result);
           return;
         }
@@ -1818,6 +1819,10 @@ export function createStudioHttpServer({
             if (typeof body.deepseekApiKey === 'string') s.deepseekApiKey = body.deepseekApiKey.trim();
             if (typeof body.deepseekBaseUrl === 'string' && body.deepseekBaseUrl.trim()) s.deepseekBaseUrl = body.deepseekBaseUrl.trim();
             if (typeof body.deepseekModel === 'string' && body.deepseekModel.trim()) s.deepseekModel = body.deepseekModel.trim();
+            if (typeof body.deepseekReasoningEffort === 'string' && ['', 'none', 'low', 'high', 'max'].includes(body.deepseekReasoningEffort)) {
+              s.deepseekReasoningEffort = body.deepseekReasoningEffort;
+            }
+            if (typeof body.deepseekForChores === 'boolean') s.deepseekForChores = body.deepseekForChores;
             if (typeof body.autoHandoffOnQuota === 'boolean') s.autoHandoffOnQuota = body.autoHandoffOnQuota;
             if (['gemini_web', 'deepseek'].includes(body.quotaFallbackTarget)) s.quotaFallbackTarget = body.quotaFallbackTarget;
             if (typeof body.localPromptAssembly === 'boolean') s.localPromptAssembly = body.localPromptAssembly;

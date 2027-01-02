@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { runChoreLlm, shouldUseDeepseekForChore } from '../backend/chore-router.mjs';
+import { buildDeepseekRequestPayload } from '../backend/deepseek.mjs';
 import { createRelayOrchestrator } from '../backend/relay.mjs';
 import { saveState } from '../backend/state.mjs';
 
@@ -105,4 +106,45 @@ test('relay routes critique/biblePatch/distill to DeepSeek while keeping prose r
   });
   assert.equal(rewrite.engine, 'antigravity');
   assert.equal(rewrite.revisedText, '他没多说，直接推门出去。');
+});
+
+test('buildDeepseekRequestPayload handles thinking mode, reasoning_effort, temperature, and max_tokens floor', () => {
+  const off = buildDeepseekRequestPayload({ model: 'deepseek-flash', messages: [], temperature: 0.4, maxTokens: 1200, reasoningEffort: 'none' });
+  assert.equal(off.reasoning_effort, 'none');
+  assert.deepEqual(off.thinking, { type: 'disabled' });
+  assert.equal(off.temperature, 0.4);
+  assert.equal(off.max_tokens, 1200);
+
+  const low = buildDeepseekRequestPayload({ model: 'deepseek-flash', messages: [], temperature: 0.4, maxTokens: 1200, reasoningEffort: 'low' });
+  assert.equal(low.reasoning_effort, 'low');
+  assert.deepEqual(low.thinking, { type: 'enabled' });
+  assert.equal(low.temperature, undefined);
+  assert.equal(low.max_tokens, 4096);
+
+  const high = buildDeepseekRequestPayload({ model: 'deepseek-v4-pro', messages: [], temperature: 0.4, maxTokens: 1200, reasoningEffort: 'high' });
+  assert.equal(high.reasoning_effort, 'high');
+  assert.deepEqual(high.thinking, { type: 'enabled' });
+  assert.equal(high.max_tokens, 8192);
+
+  const max = buildDeepseekRequestPayload({ model: 'deepseek-v4-pro', messages: [], temperature: 0.4, maxTokens: 1200, reasoningEffort: 'max' });
+  assert.equal(max.reasoning_effort, 'max');
+  assert.equal(max.max_tokens, 16384);
+
+  const def = buildDeepseekRequestPayload({ model: 'deepseek-chat', messages: [], temperature: 0.3, maxTokens: 1000, reasoningEffort: '' });
+  assert.equal(def.reasoning_effort, undefined);
+  assert.equal(def.thinking, undefined);
+  assert.equal(def.temperature, 0.3);
+});
+
+test('runChoreLlm forwards deepseekReasoningEffort to deepseekRunner', async () => {
+  let seenEffort = '';
+  await runChoreLlm({
+    prompt: '排期',
+    state: { repoPath: '.', deepseekForChores: true, deepseekApiKey: 'sk-mock', deepseekModel: 'deepseek-flash', deepseekReasoningEffort: 'high' },
+    deepseekRunner: async ({ reasoningEffort }) => {
+      seenEffort = reasoningEffort;
+      return { text: 'ok', model: 'deepseek-flash' };
+    },
+  });
+  assert.equal(seenEffort, 'high');
 });

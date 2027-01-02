@@ -155,6 +155,9 @@ export function SettingsModal({ state, agyStatus, bridge, onClose, onSaved, onTo
   const [clearDeepseekKey, setClearDeepseekKey] = useState(false);
   const [deepseekBaseUrl, setDeepseekBaseUrl] = useState(state.deepseekBaseUrl || 'https://api.deepseek.com');
   const [deepseekModel, setDeepseekModel] = useState(state.deepseekModel || 'deepseek-chat');
+  const [deepseekReasoningEffort, setDeepseekReasoningEffort] = useState<'' | 'none' | 'low' | 'high' | 'max'>(
+    state.deepseekReasoningEffort ?? 'low'
+  );
   const [deepseekForChores, setDeepseekForChores] = useState(state.deepseekForChores !== false);
   const [autoHandoffOnQuota, setAutoHandoffOnQuota] = useState(state.autoHandoffOnQuota !== false);
   const [quotaFallbackTarget, setQuotaFallbackTarget] = useState<'gemini_web' | 'deepseek'>(state.quotaFallbackTarget === 'deepseek' ? 'deepseek' : 'gemini_web');
@@ -239,6 +242,7 @@ export function SettingsModal({ state, agyStatus, bridge, onClose, onSaved, onTo
         editorEngine,
         deepseekBaseUrl: deepseekBaseUrl.trim() || 'https://api.deepseek.com',
         deepseekModel: deepseekModel.trim() || 'deepseek-chat',
+        deepseekReasoningEffort,
         deepseekForChores,
         autoHandoffOnQuota,
         quotaFallbackTarget: 'gemini_web',
@@ -511,6 +515,7 @@ export function SettingsModal({ state, agyStatus, bridge, onClose, onSaved, onTo
                                 apiKey: deepseekApiKey.trim() || undefined,
                                 baseUrl: deepseekBaseUrl.trim(),
                                 model: deepseekModel.trim(),
+                                reasoningEffort: deepseekReasoningEffort,
                               });
                               onToast(res.ok ? `DeepSeek 连接成功（${res.latencyMs}ms · ${res.model}）` : `连接失败：${res.error}`);
                             } catch (err) {
@@ -536,8 +541,13 @@ export function SettingsModal({ state, agyStatus, bridge, onClose, onSaved, onTo
                         style={{ width: '100%' }}
                         value={deepseekModel}
                         options={[
-                          { value: 'deepseek-chat', label: 'deepseek-chat（推荐·快且便宜）' },
-                          { value: 'deepseek-reasoner', label: 'deepseek-reasoner（深度推理）' },
+                          { value: 'deepseek-flash', label: 'deepseek-flash（V4.1 推荐·快且便宜·支持思考调节）' },
+                          { value: 'deepseek-v4-pro', label: 'deepseek-v4-pro（V4 Pro·高质深度推理）' },
+                          { value: 'deepseek-chat', label: 'deepseek-chat（兼容别名 / 中转常用）' },
+                          { value: 'deepseek-reasoner', label: 'deepseek-reasoner（兼容推理别名）' },
+                          ...(!['deepseek-flash', 'deepseek-v4-pro', 'deepseek-chat', 'deepseek-reasoner'].includes(deepseekModel)
+                            ? [{ value: deepseekModel, label: deepseekModel }]
+                            : []),
                         ]}
                         onChange={(v) => setDeepseekModel(v)}
                       />
@@ -546,6 +556,30 @@ export function SettingsModal({ state, agyStatus, bridge, onClose, onSaved, onTo
                   <div style={{ marginBottom: 8 }}>
                     <label className="field-label">Base URL（兼容任意 OpenAI 格式接口）</label>
                     <input className="input" value={deepseekBaseUrl} onChange={(e) => setDeepseekBaseUrl(e.target.value)} />
+                  </div>
+                  <div style={{ marginBottom: 10 }}>
+                    <label className="field-label">DeepSeek 思考强度（reasoning_effort）</label>
+                    <div className="effort-pills">
+                      {([
+                        ['', '默认'],
+                        ['none', '关闭'],
+                        ['low', '低'],
+                        ['high', '高'],
+                        ['max', '极高'],
+                      ] as const).map(([val, label]) => (
+                        <button
+                          key={label}
+                          type="button"
+                          className={`effort-pill ${deepseekReasoningEffort === val ? 'active' : ''}`}
+                          onClick={() => setDeepseekReasoningEffort(val)}
+                        >
+                          {label}
+                        </button>
+                      ))}
+                    </div>
+                    <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 4, lineHeight: 1.5 }}>
+                      官方 DeepSeek V4（deepseek-flash / deepseek-v4-pro）支持开关思考并按档位调节深度；若中转接口不支持该参数会自动无感回退兼容。
+                    </div>
                   </div>
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 9 }}>
                     <label className="setting-toggle-row">

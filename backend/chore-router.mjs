@@ -47,6 +47,7 @@ export async function runChoreLlm({
         apiKey: effectiveState.deepseekApiKey,
         baseUrl: effectiveState.deepseekBaseUrl || 'https://api.deepseek.com',
         model: effectiveState.deepseekModel || 'deepseek-chat',
+        reasoningEffort: effectiveState.deepseekReasoningEffort ?? '',
         systemPrompt,
         prompt,
         temperature,

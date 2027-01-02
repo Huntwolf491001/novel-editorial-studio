@@ -347,6 +347,7 @@ export function createRelayOrchestrator({
       apiKey: state?.deepseekApiKey || '',
       baseUrl: state?.deepseekBaseUrl || 'https://api.deepseek.com',
       model: state?.deepseekModel || 'deepseek-chat',
+      reasoningEffort: state?.deepseekReasoningEffort ?? '',
     };
   }
 

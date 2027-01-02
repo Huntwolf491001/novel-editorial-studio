@@ -497,6 +497,7 @@ export interface StudioState {
   editorEngine?: EditorEngine;
   deepseekBaseUrl?: string;
   deepseekModel?: string;
+  deepseekReasoningEffort?: '' | 'none' | 'low' | 'high' | 'max';
   hasDeepseekApiKey?: boolean;
   deepseekApiKeyMasked?: string;
   deepseekForChores?: boolean;

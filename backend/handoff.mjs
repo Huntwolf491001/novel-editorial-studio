@@ -215,6 +215,7 @@ export async function generateHandoffBrief({
       apiKey,
       baseUrl: deepseekConfig.baseUrl || 'https://api.deepseek.com',
       model: deepseekConfig.model || 'deepseek-chat',
+      reasoningEffort: deepseekConfig.reasoningEffort ?? '',
       prompt,
       temperature: 0.2,
       maxTokens: 1600,

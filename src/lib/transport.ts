@@ -624,7 +624,7 @@ class StudioTransport {
     return this.callHttp('/api/relay/resume-editor-web', { method: 'POST', body: JSON.stringify(payload) });
   }
 
-  async testDeepseek(payload: { apiKey?: string; baseUrl?: string; model?: string }) {
+  async testDeepseek(payload: { apiKey?: string; baseUrl?: string; model?: string; reasoningEffort?: string }) {
     return this.callHttp<{ ok: boolean; model?: string; latencyMs?: number; reply?: string; error?: string }>('/api/deepseek/test', {
       method: 'POST',
       body: JSON.stringify(payload),

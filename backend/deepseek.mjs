@@ -13,6 +13,48 @@ export function normalizeDeepseekBaseUrl(baseUrl) {
   return `${clean}/v1/chat/completions`;
 }
 
+export const DEEPSEEK_REASONING_EFFORTS = ['', 'none', 'low', 'high', 'max'];
+
+export function buildDeepseekRequestPayload({
+  model = 'deepseek-chat',
+  messages = [],
+  stream = false,
+  temperature = 0.4,
+  maxTokens = 4096,
+  reasoningEffort = '',
+}) {
+  const cleanModel = String(model || 'deepseek-chat').trim() || 'deepseek-chat';
+  const rawEffort = String(reasoningEffort || '').trim().toLowerCase();
+  const effort = DEEPSEEK_REASONING_EFFORTS.includes(rawEffort) ? rawEffort : '';
+  const isLegacyReasoner = /reasoner/i.test(cleanModel);
+  const thinkingEnabled = effort === 'low' || effort === 'high' || effort === 'max' || (effort === '' && isLegacyReasoner);
+
+  const effectiveMaxTokens = thinkingEnabled
+    ? Math.max(maxTokens, effort === 'max' ? 16384 : effort === 'high' ? 8192 : 4096)
+    : maxTokens;
+
+  const payload = {
+    model: cleanModel,
+    messages,
+    stream: Boolean(stream),
+    max_tokens: effectiveMaxTokens,
+  };
+
+  if (effort === 'none') {
+    payload.reasoning_effort = 'none';
+    payload.thinking = { type: 'disabled' };
+  } else if (effort === 'low' || effort === 'high' || effort === 'max') {
+    payload.reasoning_effort = effort;
+    payload.thinking = { type: 'enabled' };
+  }
+
+  if (!thinkingEnabled && !isLegacyReasoner) {
+    payload.temperature = temperature;
+  }
+
+  return payload;
+}
+
 export async function callDeepseekApi({
   apiKey,
   baseUrl = 'https://api.deepseek.com',
@@ -22,6 +64,7 @@ export async function callDeepseekApi({
   history = [],
   temperature = 0.4,
   maxTokens = 4096,
+  reasoningEffort = '',
   timeoutMs = 180000,
   onChunk = null,
   signal = null,
@@ -46,15 +89,14 @@ export async function callDeepseekApi({
   messages.push({ role: 'user', content: String(prompt || '') });
 
   const useStream = typeof onChunk === 'function';
-  const payload = {
-    model: String(model || 'deepseek-chat').trim() || 'deepseek-chat',
+  const payload = buildDeepseekRequestPayload({
+    model,
     messages,
     stream: useStream,
-    max_tokens: maxTokens,
-  };
-  if (!/reasoner/i.test(payload.model)) {
-    payload.temperature = temperature;
-  }
+    temperature,
+    maxTokens,
+    reasoningEffort,
+  });
 
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -65,7 +107,7 @@ export async function callDeepseekApi({
   }
 
   try {
-    const resp = await fetch(endpoint, {
+    let resp = await fetch(endpoint, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -74,6 +116,30 @@ export async function callDeepseekApi({
       body: JSON.stringify(payload),
       signal: controller.signal,
     });
+
+    if (!resp.ok) {
+      const errData = await resp.json().catch(() => ({}));
+      const rawMsg = errData?.error?.message || `HTTP ${resp.status}`;
+      // Auto-fallback for OpenAI-compatible proxies that reject thinking / reasoning_effort fields
+      if (
+        resp.status === 400 &&
+        (payload.thinking || payload.reasoning_effort) &&
+        /thinking|reasoning|unknown|invalid|unsupported/i.test(rawMsg)
+      ) {
+        const compatPayload = { ...payload };
+        delete compatPayload.thinking;
+        delete compatPayload.reasoning_effort;
+        resp = await fetch(endpoint, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${key}`,
+          },
+          body: JSON.stringify(compatPayload),
+          signal: controller.signal,
+        });
+      }
+    }
 
     if (!resp.ok) {
       const errData = await resp.json().catch(() => ({}));
@@ -146,16 +212,17 @@ export async function callDeepseekApi({
   }
 }
 
-export async function testDeepseekConnection({ apiKey, baseUrl, model = 'deepseek-chat' }) {
+export async function testDeepseekConnection({ apiKey, baseUrl, model = 'deepseek-chat', reasoningEffort = '' }) {
   const started = Date.now();
   try {
     const res = await callDeepseekApi({
       apiKey,
       baseUrl,
       model,
+      reasoningEffort,
       prompt: '请只回复“连接成功”四个字。',
       temperature: 0,
-      maxTokens: 32,
+      maxTokens: reasoningEffort && reasoningEffort !== 'none' ? 2048 : 64,
       timeoutMs: 25000,
     });
     return {
