@@ -700,6 +700,275 @@ export function appendStyleLearning({
   return { insightsAdded, sampleAdded };
 }
 
+const ALL_TERM_LIST_KEYS = [
+  'forced_imagery_terms',
+  'stiff_written_verbs',
+  'pseudo_literary_terms',
+  'modern_jargon',
+  'era_anachronisms',
+  'general_ai_cliches',
+  'inflation_words',
+  'burst_adverbs',
+];
+
+export function saveStyleTemplate({
+  repoPath,
+  slug,
+  polarity = 'positive',
+  text,
+  tag = '',
+  note = '',
+  chapterKey = 'Ch',
+}) {
+  assertValidSlug(slug);
+  const rawInput = String(text || '');
+  const normalized = normalizeNovelText(rawInput, { trailingNewline: false }).trim();
+  if (normalized.length < 4) {
+    throw new Error('模板文字至少需要 4 个字符');
+  }
+
+  const filePath = path.join(resolveBookDir(repoPath, slug), 'style_anchors.md');
+  let raw = fs.existsSync(filePath)
+    ? fs.readFileSync(filePath, 'utf-8').replace(/^\uFEFF/, '')
+    : `# ${slug} 文风锚点与精修校准（Style Anchors）\n\n---\n\n## 一、监制认可的标杆样文\n\n---\n\n## 二、正向常驻写作锚点（Positive Anchors）\n`;
+  raw = raw.replace(/\r\n/g, '\n');
+
+  const cleanTag = String(tag || '').replace(/[\r\n|｜]+/g, ' ').trim().slice(0, 24);
+  const cleanNote = String(note || '').replace(/[\r\n]+/g, ' ').trim().slice(0, 80);
+  const cleanChapter = String(chapterKey || 'Ch').replace(/[\r\n|｜]+/g, ' ').trim().slice(0, 32);
+
+  if (polarity === 'negative') {
+    const quoted = normalized.replace(/\n+/g, ' / ').slice(0, 400);
+    const sig = quoted.slice(0, 36);
+    const duplicate = Boolean(sig && raw.includes(sig));
+    if (!duplicate) {
+      const bullet = `- [${cleanChapter}｜${cleanTag || '反面避雷'}] 「${quoted}」${cleanNote ? ` —— 雷点：${cleanNote}` : ''}`;
+      const negHeadingMatch = raw.match(/##\s*[^\n]*(?:反面避雷样句|Negative Templates)[^\n]*\n/i);
+      if (negHeadingMatch) {
+        const startAfterHeading = negHeadingMatch.index + negHeadingMatch[0].length;
+        const rest = raw.slice(startAfterHeading);
+        const nextH2 = rest.search(/\n##\s+/);
+        if (nextH2 !== -1) {
+          raw = `${raw.slice(0, startAfterHeading)}${rest.slice(0, nextH2).trimEnd()}\n${bullet}\n${rest.slice(nextH2)}`;
+        } else {
+          raw = `${raw.slice(0, startAfterHeading)}${rest.trimEnd()}\n${bullet}\n`;
+        }
+      } else {
+        raw = `${raw.trimEnd()}\n\n---\n\n## 四、监制标定的反面避雷样句（Negative Templates）\n\n${bullet}\n`;
+      }
+      fs.mkdirSync(path.dirname(filePath), { recursive: true });
+      const tmp = `${filePath}.studio.tmp`;
+      fs.writeFileSync(tmp, raw, 'utf-8');
+      fs.renameSync(tmp, filePath);
+    }
+    return {
+      ok: true,
+      polarity: 'negative',
+      relPath: 'style_anchors.md',
+      duplicate,
+      message: duplicate ? '反面模板库中已包含相似片段' : '已写入反面避雷样句（后续起草与审校将自动警示）',
+    };
+  }
+
+  // Positive benchmark template
+  const sig = normalized.slice(0, 40);
+  const duplicate = Boolean(sig && raw.includes(sig));
+  if (!duplicate) {
+    const titleLabel = cleanNote || '监制手动标定';
+    const block = `### 标杆（${cleanChapter} · ${cleanTag || '正面模板'}）：${titleLabel}\n\`\`\`text\n${normalized}\n\`\`\`\n`;
+    const sec2Idx = raw.search(
+      /\n##\s*(?:(?:二|三|四|五)、[^\n]*(?:正向常驻|Positive Anchors|常驻正向文风锚点|五维文学特征|动态微调槽)|[^\n]*(?:正向常驻|Positive Anchors|动态微调槽|反面避雷样句|Negative Templates))/i
+    );
+    if (sec2Idx !== -1) {
+      const beforeSec2 = raw.slice(0, sec2Idx);
+      const hrMatch = beforeSec2.match(/\n---\s*$/);
+      if (hrMatch) {
+        const insertPos = hrMatch.index;
+        raw = `${raw.slice(0, insertPos).trimEnd()}\n\n${block}\n---\n${raw.slice(sec2Idx)}`;
+      } else {
+        raw = `${beforeSec2.trimEnd()}\n\n${block}\n${raw.slice(sec2Idx)}`;
+      }
+    } else {
+      raw = `${raw.trimEnd()}\n\n## 一、本书专属标杆样文\n\n${block}`;
+    }
+    fs.mkdirSync(path.dirname(filePath), { recursive: true });
+    const tmp = `${filePath}.studio.tmp`;
+    fs.writeFileSync(tmp, raw, 'utf-8');
+    fs.renameSync(tmp, filePath);
+  }
+  return {
+    ok: true,
+    polarity: 'positive',
+    relPath: 'style_anchors.md',
+    duplicate,
+    message: duplicate ? '正面标杆库中已包含相似片段' : '已写入正面标杆样文（后续起草与审校将自动参照）',
+  };
+}
+
+export function quickAddBookTerm({
+  repoPath,
+  slug,
+  term,
+  mode = 'allowlist',
+  category = 'forced_imagery_terms',
+}) {
+  assertValidSlug(slug);
+  const cleanTerm = String(term || '').trim();
+  if (!cleanTerm || cleanTerm.length > 30) {
+    throw new Error('词条长度需在 1～30 个字符之间');
+  }
+  const bookDir = resolveBookDir(repoPath, slug);
+  const cfgPath = path.join(bookDir, 'book_config.json');
+  const config = readBookConfig(repoPath, slug) || { slug, title: slug };
+  if (!Array.isArray(config.precision_allowlist)) config.precision_allowlist = [];
+  if (!config.add_terms || typeof config.add_terms !== 'object') config.add_terms = {};
+  if (!config.remove_terms || typeof config.remove_terms !== 'object') config.remove_terms = {};
+
+  const pushUnique = (arr, val) => {
+    if (!arr.includes(val)) arr.push(val);
+    return arr;
+  };
+  const removeVal = (arr, val) => (Array.isArray(arr) ? arr.filter((x) => x !== val) : []);
+
+  if (mode === 'allowlist') {
+    pushUnique(config.precision_allowlist, cleanTerm);
+    for (const k of ALL_TERM_LIST_KEYS) {
+      if (!Array.isArray(config.remove_terms[k])) config.remove_terms[k] = [];
+      pushUnique(config.remove_terms[k], cleanTerm);
+      if (Array.isArray(config.add_terms[k])) {
+        config.add_terms[k] = removeVal(config.add_terms[k], cleanTerm);
+      }
+    }
+  } else {
+    const cat = ALL_TERM_LIST_KEYS.includes(category) ? category : 'forced_imagery_terms';
+    if (!Array.isArray(config.add_terms[cat])) config.add_terms[cat] = [];
+    pushUnique(config.add_terms[cat], cleanTerm);
+    config.precision_allowlist = removeVal(config.precision_allowlist, cleanTerm);
+    if (Array.isArray(config.remove_terms[cat])) {
+      config.remove_terms[cat] = removeVal(config.remove_terms[cat], cleanTerm);
+    }
+  }
+
+  fs.mkdirSync(bookDir, { recursive: true });
+  const tmp = `${cfgPath}.studio.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(config, null, 2) + '\n', 'utf-8');
+  fs.renameSync(tmp, cfgPath);
+
+  return {
+    ok: true,
+    mode,
+    term: cleanTerm,
+    config,
+    message: mode === 'allowlist' ? `已将「${cleanTerm}」加入本书放行白名单` : `已将「${cleanTerm}」加入本书禁用词`,
+  };
+}
+
+export function appendQuickBookNote({
+  repoPath,
+  slug,
+  target = 'story_bible',
+  sectionTitle = '',
+  characterName = '',
+  quote,
+  note = '',
+  chapterKey = 'Ch',
+}) {
+  assertValidSlug(slug);
+  const cleanQuote = String(quote || '').replace(/\r\n/g, '\n').replace(/\n+/g, ' / ').trim().slice(0, 500);
+  if (!cleanQuote) {
+    throw new Error('摘录内容不能为空');
+  }
+  const cleanNote = String(note || '').replace(/[\r\n]+/g, ' ').trim().slice(0, 120);
+  const cleanChapter = String(chapterKey || 'Ch').replace(/[\r\n|｜]+/g, ' ').trim().slice(0, 32);
+  const bookDir = resolveBookDir(repoPath, slug);
+
+  if (target === 'character_voices') {
+    const relPath = 'character_voices.md';
+    const filePath = path.join(bookDir, relPath);
+    let raw = fs.existsSync(filePath)
+      ? fs.readFileSync(filePath, 'utf-8').replace(/^\uFEFF/, '').replace(/\r\n/g, '\n')
+      : `# ${slug} 角色声纹卡\n`;
+    const cleanChar = String(characterName || '').replace(/[\r\n#]+/g, ' ').trim() || '未命名角色';
+    const bullet = `- （${cleanChapter} 声纹摘录${cleanNote ? `｜${cleanNote}` : ''}）「${cleanQuote}」`;
+    const escChar = cleanChar.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const charRe = new RegExp(`^###\\s+[^\\n]*${escChar}[^\\n]*\\n`, 'm');
+    const match = raw.match(charRe);
+    if (match) {
+      const startAfter = match.index + match[0].length;
+      const rest = raw.slice(startAfter);
+      const nextHeading = rest.search(/\n#{2,3}\s+/);
+      if (nextHeading !== -1) {
+        raw = `${raw.slice(0, startAfter)}${rest.slice(0, nextHeading).trimEnd()}\n${bullet}\n${rest.slice(nextHeading)}`;
+      } else {
+        raw = `${raw.slice(0, startAfter)}${rest.trimEnd()}\n${bullet}\n`;
+      }
+    } else {
+      raw = `${raw.trimEnd()}\n\n### ${cleanChar}\n\n${bullet}\n`;
+    }
+    fs.mkdirSync(bookDir, { recursive: true });
+    const tmp = `${filePath}.studio.tmp`;
+    fs.writeFileSync(tmp, raw, 'utf-8');
+    fs.renameSync(tmp, filePath);
+    return { ok: true, relPath, message: `已摘录至角色声纹「${cleanChar}」` };
+  }
+
+  const relPath = 'story_bible.md';
+  const filePath = path.join(bookDir, relPath);
+  let raw = fs.existsSync(filePath)
+    ? fs.readFileSync(filePath, 'utf-8').replace(/^\uFEFF/, '').replace(/\r\n/g, '\n')
+    : `# ${slug} 故事圣经\n`;
+  const cleanSec = String(sectionTitle || '').replace(/[\r\n#]+/g, ' ').trim();
+  const bullet = `- [${cleanChapter}｜${cleanSec || '随手设定'}] ${cleanNote ? `${cleanNote}：` : ''}「${cleanQuote}」`;
+  if (cleanSec) {
+    const escSec = cleanSec.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const secRe = new RegExp(`^##\\s+[^\\n]*${escSec}[^\\n]*\\n`, 'm');
+    const match = raw.match(secRe);
+    if (match) {
+      const startAfter = match.index + match[0].length;
+      const rest = raw.slice(startAfter);
+      const nextH2 = rest.search(/\n##\s+/);
+      if (nextH2 !== -1) {
+        raw = `${raw.slice(0, startAfter)}${rest.slice(0, nextH2).trimEnd()}\n${bullet}\n${rest.slice(nextH2)}`;
+      } else {
+        raw = `${raw.slice(0, startAfter)}${rest.trimEnd()}\n${bullet}\n`;
+      }
+    } else {
+      const memoMatch = raw.match(/^##\s+[^\n]*随手摘录与设定备忘[^\n]*\n/m);
+      if (memoMatch) {
+        const startAfter = memoMatch.index + memoMatch[0].length;
+        const rest = raw.slice(startAfter);
+        const nextH2 = rest.search(/\n##\s+/);
+        if (nextH2 !== -1) {
+          raw = `${raw.slice(0, startAfter)}${rest.slice(0, nextH2).trimEnd()}\n${bullet}\n${rest.slice(nextH2)}`;
+        } else {
+          raw = `${raw.slice(0, startAfter)}${rest.trimEnd()}\n${bullet}\n`;
+        }
+      } else {
+        raw = `${raw.trimEnd()}\n\n## 随手摘录与设定备忘\n\n${bullet}\n`;
+      }
+    }
+  } else {
+    const memoMatch = raw.match(/^##\s+[^\n]*随手摘录与设定备忘[^\n]*\n/m);
+    if (memoMatch) {
+      const startAfter = memoMatch.index + memoMatch[0].length;
+      const rest = raw.slice(startAfter);
+      const nextH2 = rest.search(/\n##\s+/);
+      if (nextH2 !== -1) {
+        raw = `${raw.slice(0, startAfter)}${rest.slice(0, nextH2).trimEnd()}\n${bullet}\n${rest.slice(nextH2)}`;
+      } else {
+        raw = `${raw.slice(0, startAfter)}${rest.trimEnd()}\n${bullet}\n`;
+      }
+    } else {
+      raw = `${raw.trimEnd()}\n\n## 随手摘录与设定备忘\n\n${bullet}\n`;
+    }
+  }
+  fs.mkdirSync(bookDir, { recursive: true });
+  const tmp = `${filePath}.studio.tmp`;
+  fs.writeFileSync(tmp, raw, 'utf-8');
+  fs.renameSync(tmp, filePath);
+  return { ok: true, relPath, message: `已摘录至故事圣经（${cleanSec || '随手设定'}）` };
+}
+
 export function finalizeChapter({
   repoPath,
   desktopExportDir,

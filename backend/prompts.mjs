@@ -55,25 +55,50 @@ export function loadAuthorSystemPrompts(repoPath) {
 export function parseStyleAnchors(repoPath, slug) {
   const filePath = path.join(repoPath, 'books', slug, 'style_anchors.md');
   const raw = readTextSafe(filePath);
-  if (!raw) return { anchorsText: '', permanentAnchors: '', dynamicInsights: '', samples: [] };
+  if (!raw) {
+    return { anchorsText: '', permanentAnchors: '', dynamicInsights: '', samples: [], negativeTemplates: [], negativeBlock: '' };
+  }
+
+  // Strictly isolate Negative Templates section so they never leak into positive samples
+  const negSecIdx = raw.search(/\n##\s*[^\n]*(?:反面避雷样句|Negative Templates)/i);
+  const positiveRegion = negSecIdx !== -1 ? raw.slice(0, negSecIdx) : raw;
+  const negativeRegion = negSecIdx !== -1 ? raw.slice(negSecIdx) : '';
 
   const samples = [];
   const sampleRegex = /###\s*([^\n]+)\r?\n+```(?:text|txt)?\r?\n([\s\S]*?)```/g;
   let m;
-  while ((m = sampleRegex.exec(raw)) !== null) {
+  while ((m = sampleRegex.exec(positiveRegion)) !== null) {
     const title = m[1].trim();
     const text = m[2].trim();
     const cjkLen = (text.match(/[\u4e00-\u9fff]/g) || []).length;
-    if (!text || text.includes('在此粘贴') || cjkLen < 12) continue;
+    if (!text || text.includes('在此粘贴') || cjkLen < 6) continue;
     samples.push({ title, text });
   }
 
-  const permMatch = raw.match(
+  const negativeTemplates = [];
+  if (negativeRegion) {
+    const negLines = negativeRegion.split(/\r?\n/);
+    let inNeg = false;
+    for (const line of negLines) {
+      const t = line.trim();
+      if (/^##\s*.*(?:反面避雷样句|Negative Templates)/i.test(t)) {
+        inNeg = true;
+        continue;
+      }
+      if (inNeg && /^##\s+/.test(t)) break;
+      if (inNeg && /^[-*]\s+/.test(t)) {
+        negativeTemplates.push(t);
+      }
+    }
+  }
+  const negativeBlock = negativeTemplates.slice(-8).join('\n').trim();
+
+  const permMatch = positiveRegion.match(
     /##\s*[^\n]*(?:正向常驻|Positive Anchors|常驻正向文风锚点)[^\n]*\r?\n([\s\S]*?)(?=\r?\n##\s|$)/i
   );
   const permanentAnchors = permMatch ? permMatch[1].trim() : '';
 
-  const dynMatch = raw.match(
+  const dynMatch = positiveRegion.match(
     /##\s*[^\n]*(?:动态微调槽|Dynamic Learning)[^\n]*\r?\n([\s\S]*?)(?=\r?\n##\s|$)/i
   );
   const rawDyn = dynMatch ? dynMatch[1].trim() : '';
@@ -95,7 +120,7 @@ export function parseStyleAnchors(repoPath, slug) {
     .join('\n\n')
     .trim();
 
-  return { anchorsText, permanentAnchors, dynamicInsights, samples };
+  return { anchorsText, permanentAnchors, dynamicInsights, samples, negativeTemplates, negativeBlock };
 }
 
 /**
@@ -145,7 +170,7 @@ export function parseCharacters(repoPath, slug) {
  */
 export function getPromptContext(repoPath, slug, bookConfig) {
   const { corePrompt, genreBlocks, selfCheckCard } = loadAuthorSystemPrompts(repoPath);
-  const { anchorsText, permanentAnchors, dynamicInsights, samples } = parseStyleAnchors(repoPath, slug);
+  const { anchorsText, permanentAnchors, dynamicInsights, samples, negativeTemplates, negativeBlock } = parseStyleAnchors(repoPath, slug);
   const characters = parseCharacters(repoPath, slug);
   const activePacks = bookConfig?.packs || [];
   const bundle = resolveBookPackBundle(repoPath, bookConfig);
@@ -165,6 +190,8 @@ export function getPromptContext(repoPath, slug, bookConfig) {
     permanentAnchors,
     dynamicInsights,
     samples,
+    negativeTemplates,
+    negativeBlock,
     coldStartSample: bundle.coldStartSample,
     a2GuidanceBlock: bundle.a2GuidanceBlock,
     auditChecklistBlock: bundle.auditChecklistBlock,
@@ -249,6 +276,7 @@ export function buildPrompt({
       genreBlockText || '（无特定题材扩展块）',
       ctx.anchorsText ? `\n${ctx.anchorsText}` : '',
       chosenSample ? `\n本章参考微样段（只学镜头感、物象密度与节奏，不抄情节与词）：\n「${chosenSample.text}」` : '',
+      ctx.negativeBlock ? `\n【监制标定的反面避雷样句（严禁写出类似腔调）】\n${ctx.negativeBlock}` : '',
       microTune.trim() ? `\n【胶囊 5｜本轮隐式正向微调】\n- ${microTune.trim()}` : '',
     ]
       .filter((line) => line !== undefined)
@@ -284,6 +312,7 @@ export function buildPrompt({
       '- 动作和口语保持平实顺口，前文交代过的旧伤/设定简写推进，不复读长定语。',
       '- 动作发力靠动词本身和阻力结果立住，少用“猛地/死死/狠狠/立刻/彻底”等用力副词。',
       '- 场景演完直接收笔，省去总结句和心理旁白；高潮聚焦最尖锐的 2–3 个具象反应。',
+      ctx.negativeBlock ? `\n【反面避雷样句（严禁模仿）】\n${ctx.negativeBlock}` : '',
       microTune.trim() ? `- ${microTune.trim()}` : '',
     ]
       .filter(Boolean)
@@ -320,6 +349,7 @@ export function buildPrompt({
       '- 用贴合世界观的器物触感、气味和站位变化承载气氛。',
       '- 优先干脆日常动词，重要动作说完整，保留“一个/一下/一阵/一点”等口语缓冲；度量衡与称谓严格统一。',
       chosenSample ? `- 参考节奏样段：\n「${chosenSample.text}」` : '',
+      ctx.negativeBlock ? `\n【监制标定的反面避雷样句（严禁写出类似腔调）】\n${ctx.negativeBlock}` : '',
     ]
       .filter(Boolean)
       .join('\n')
@@ -357,6 +387,7 @@ export function buildPrompt({
       genreBlockText,
       ctx.anchorsText,
       chosenSample ? `\n参考样段（仅学节奏与镜头感，用自然地道中文）：\n「${chosenSample.text}」` : '',
+      ctx.negativeBlock ? `\n【监制标定的反面避雷样句（严禁写出类似腔调）】\n${ctx.negativeBlock}` : '',
     ]
       .filter((s) => s !== undefined && s !== null)
       .join('\n')

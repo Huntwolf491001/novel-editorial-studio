@@ -257,7 +257,12 @@ class StudioTransport {
     );
   }
 
-  async saveFile(book: string, relPath: string, content: string, opts?: { normalize?: boolean; stripLeadingTitle?: boolean }) {
+  async saveFile(
+    book: string,
+    relPath: string,
+    content: string,
+    opts?: { normalize?: boolean; stripLeadingTitle?: boolean; snapshotNote?: string; snapshotSource?: string }
+  ) {
     if (IS_MCP) {
       return this.callMcp<{ relPath: string; content: string; cjkChars: number }>('studio_save_chapter', { book, relPath, content, ...(opts || {}) });
     }
@@ -730,8 +735,75 @@ class StudioTransport {
     return this.callHttp(`/api/snapshots?${qs.toString()}`);
   }
 
-  async createSnapshot(payload: { book: string; relPath: string; content: string; note?: string }): Promise<{ ok: boolean; snapshot: SnapshotSummary }> {
+  async createSnapshot(payload: {
+    book: string;
+    relPath: string;
+    content: string;
+    note?: string;
+    source?: string;
+  }): Promise<{ ok: boolean; snapshot: SnapshotSummary }> {
     return this.callHttp('/api/snapshots', { method: 'POST', body: JSON.stringify(payload) });
+  }
+
+  async getSelectionHistory(payload: {
+    book: string;
+    relPath: string;
+    chapterKey: string;
+    content: string;
+    baselineContent?: string;
+    selectionStart: number;
+    selectionEnd: number;
+  }): Promise<import('../types/studio').SelectionHistoryResult> {
+    return this.callHttp('/api/selection/history', { method: 'POST', body: JSON.stringify(payload) });
+  }
+
+  async runSelectionAi(payload: {
+    book: string;
+    relPath: string;
+    chapterKey: string;
+    mode: 'critique' | 'rewrite';
+    selectedText: string;
+    beforeContext?: string;
+    afterContext?: string;
+    instruction?: string;
+    includeContext?: boolean;
+    useSession?: boolean;
+    engine?: 'auto' | 'antigravity' | 'deepseek';
+    model?: string;
+  }): Promise<import('../types/studio').SelectionAiResult> {
+    return this.callHttp('/api/selection/ai', { method: 'POST', body: JSON.stringify(payload) });
+  }
+
+  async saveStyleTemplate(payload: {
+    book: string;
+    polarity: 'positive' | 'negative';
+    text: string;
+    tag?: string;
+    note?: string;
+    chapterKey?: string;
+  }): Promise<{ ok: boolean; polarity: string; relPath: string; duplicate: boolean; message: string; promptContext?: import('../types/studio').PromptContextData }> {
+    return this.callHttp('/api/style-template', { method: 'POST', body: JSON.stringify(payload) });
+  }
+
+  async quickAddBookTerm(payload: {
+    book: string;
+    term: string;
+    mode: 'allowlist' | 'ban';
+    category?: string;
+  }): Promise<{ ok: boolean; mode: string; term: string; config: import('../types/studio').BookConfig; message: string }> {
+    return this.callHttp('/api/book-config/quick-term', { method: 'POST', body: JSON.stringify(payload) });
+  }
+
+  async appendQuickBookNote(payload: {
+    book: string;
+    target: 'story_bible' | 'character_voices';
+    sectionTitle?: string;
+    characterName?: string;
+    quote: string;
+    note?: string;
+    chapterKey?: string;
+  }): Promise<{ ok: boolean; relPath: string; message: string; promptContext?: import('../types/studio').PromptContextData }> {
+    return this.callHttp('/api/book-note/append', { method: 'POST', body: JSON.stringify(payload) });
   }
 
   async readSnapshot(book: string, id: string): Promise<SnapshotSummary & { content: string }> {

@@ -1,18 +1,22 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   Activity,
+  AlertTriangle,
   AlignLeft,
   ArrowDown,
   ArrowLeft,
   ArrowUp,
+  BookmarkPlus,
   BookPlus,
   Camera,
   Check,
   CheckCheck,
   ClipboardCopy,
+  Copy,
   Edit3,
   FileCheck2,
   GitCompare,
+  History,
   Lock,
   Maximize2,
   Minimize2,
@@ -23,12 +27,28 @@ import {
   Save,
   Scissors,
   Search,
+  ShieldCheck,
+  ShieldOff,
+  Sparkles,
+  Star,
   Unlock,
   X,
 } from 'lucide-react';
-import type { BookFileEntry, GuardrailDef, PrescanResult, ReviewHunk, ReviewSession } from '../types/studio';
+import type {
+  BookConfig,
+  BookFileEntry,
+  GuardrailDef,
+  PrescanResult,
+  PromptCharacter,
+  PromptContextData,
+  ReviewHunk,
+  ReviewSession,
+} from '../types/studio';
+import { studio } from '../lib/transport';
+import { ContextMenu, type ContextMenuItem } from './ContextMenu';
 import { PrescanDrawer } from './PrescanDrawer';
 import { MarkdownViewer } from './MarkdownViewer';
+import { SelectionToolPopover, type SelectionPopoverState } from './SelectionToolPopover';
 
 interface CenterEditorProps {
   relPath: string;
@@ -80,6 +100,18 @@ interface CenterEditorProps {
   onCancelReview: () => void;
   prevFileLabel?: string;
   onGoBackFile?: () => void;
+  book?: string;
+  chapterKey?: string;
+  baselineContent?: string;
+  characters?: PromptCharacter[];
+  editorEngine?: 'antigravity' | 'deepseek' | 'gemini_web';
+  hasDeepseek?: boolean;
+  agyModels?: { id: string; label: string }[];
+  currentAgyModel?: string;
+  onNotify?: (msg: string) => void;
+  onSendCritiqueToChat?: (text: string) => void;
+  onPromptContextUpdated?: (pc: PromptContextData) => void;
+  onBookConfigUpdated?: (cfg: BookConfig) => void;
 }
 
 export function CenterEditor({
@@ -131,6 +163,18 @@ export function CenterEditor({
   onCancelReview,
   prevFileLabel,
   onGoBackFile,
+  book = '',
+  chapterKey = '',
+  baselineContent = '',
+  characters = [],
+  editorEngine = 'antigravity',
+  hasDeepseek = false,
+  agyModels = [],
+  currentAgyModel = '',
+  onNotify,
+  onSendCritiqueToChat,
+  onPromptContextUpdated,
+  onBookConfigUpdated,
 }: CenterEditorProps) {
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const backdropRef = useRef<HTMLDivElement | null>(null);
@@ -138,6 +182,7 @@ export function CenterEditor({
   const reviewScrollRef = useRef<HTMLDivElement | null>(null);
   const scrollMemoryRef = useRef<Record<string, { scrollTop: number; selectionStart: number }>>({});
   const [unlockedFinal, setUnlockedFinal] = useState(false);
+  const readOnly = isFinal && !unlockedFinal;
   const [wide, setWide] = useState(false);
   const [showPrescan, setShowPrescan] = useState(false);
   const [showMoreMenu, setShowMoreMenu] = useState(false);
@@ -148,6 +193,274 @@ export function CenterEditor({
   const [viewMode, setViewMode] = useState<'preview' | 'edit'>(isMarkdownDoc ? 'preview' : 'edit');
   const [onlyChanges, setOnlyChanges] = useState(false);
   const [activeReviewIdx, setActiveReviewIdx] = useState(0);
+  const [ctxMenu, setCtxMenu] = useState<{
+    x: number;
+    y: number;
+    start: number;
+    end: number;
+    text: string;
+  } | null>(null);
+  const [selectionPopover, setSelectionPopover] = useState<SelectionPopoverState | null>(null);
+
+  const notify = (msg: string) => {
+    if (onNotify) onNotify(msg);
+  };
+
+  const replaceRangeInEditor = (start: number, end: number, replacement: string, snapshotNote?: string) => {
+    if (readOnly) return;
+    const ta = textareaRef.current;
+    const savedScroll = ta?.scrollTop ?? 0;
+    if (book && relPath && !isDoc && content.trim()) {
+      void studio
+        .createSnapshot({
+          book,
+          relPath,
+          content,
+          note: snapshotNote || '局部替换前自动留痕',
+          source: 'selection_replace',
+        })
+        .catch(() => {});
+    }
+    const next = content.slice(0, start) + replacement + content.slice(end);
+    onChange(next);
+    window.requestAnimationFrame(() => {
+      const el = textareaRef.current;
+      if (!el) return;
+      el.focus();
+      el.setSelectionRange(start, start + replacement.length);
+      el.scrollTop = savedScroll;
+      if (backdropRef.current) backdropRef.current.scrollTop = savedScroll;
+    });
+  };
+
+  const handleTextareaContextMenu = (e: React.MouseEvent<HTMLTextAreaElement>) => {
+    if (e.shiftKey) return; // Escape hatch for native browser menu
+    e.preventDefault();
+    const ta = e.currentTarget;
+    const start = ta.selectionStart ?? 0;
+    const end = ta.selectionEnd ?? start;
+    const text = content.slice(start, end);
+    setCtxMenu({ x: e.clientX, y: e.clientY, start, end, text });
+  };
+
+  const ctxMenuItems: ContextMenuItem[] = useMemo(() => {
+    if (!ctxMenu) return [];
+    const hasSel = ctxMenu.text.length > 0 && ctxMenu.text.trim().length > 0;
+    const trimmed = ctxMenu.text.trim();
+    const isShortWord = hasSel && !trimmed.includes('\n') && trimmed.length <= 12;
+
+    const handleQuickTerm = async (mode: 'allowlist' | 'ban') => {
+      if (!book) return;
+      try {
+        const res = await studio.quickAddBookTerm({ book, term: trimmed, mode });
+        if (onBookConfigUpdated) onBookConfigUpdated(res.config);
+        notify(res.message);
+      } catch (err) {
+        notify(`词库更新失败：${(err as Error).message}`);
+      }
+    };
+
+    const handleCopy = async () => {
+      if (hasSel) {
+        await navigator.clipboard.writeText(ctxMenu.text).catch(() => onCopyText(ctxMenu.text));
+        notify('已复制选中文字');
+      }
+    };
+    const handleCut = async () => {
+      if (!hasSel || readOnly) return;
+      await navigator.clipboard.writeText(ctxMenu.text).catch(() => onCopyText(ctxMenu.text));
+      replaceRangeInEditor(ctxMenu.start, ctxMenu.end, '', '剪切前留痕');
+    };
+    const handlePaste = async () => {
+      if (readOnly) return;
+      try {
+        const clip = await navigator.clipboard.readText();
+        if (clip) replaceRangeInEditor(ctxMenu.start, ctxMenu.end, clip, '粘贴前留痕');
+      } catch {
+        notify('请使用 Ctrl+V 粘贴');
+      }
+    };
+    const handleSelectAll = () => {
+      textareaRef.current?.focus();
+      textareaRef.current?.setSelectionRange(0, content.length);
+    };
+
+    if (!hasSel) {
+      const items: ContextMenuItem[] = [];
+      if (!isDoc && content.trim() && book) {
+        items.push({
+          key: 'hist_cursor',
+          label: '回退光标所在段到历史版本…',
+          icon: <History size={13} />,
+          onClick: () =>
+            setSelectionPopover({
+              mode: 'history',
+              x: ctxMenu.x,
+              y: ctxMenu.y,
+              start: ctxMenu.start,
+              end: ctxMenu.end,
+              text: '',
+            }),
+        });
+        items.push({
+          key: 'split_cursor',
+          label: '从此处拆分分块…',
+          icon: <Scissors size={13} />,
+          onClick: () => onOpenChunks(ctxMenu.start),
+        });
+        items.push({ key: 'sep_base', label: '', separator: true });
+      }
+      items.push({ key: 'paste', label: '粘贴', hint: 'Ctrl+V', disabled: readOnly, onClick: () => void handlePaste() });
+      items.push({ key: 'select_all', label: '全选', hint: 'Ctrl+A', onClick: handleSelectAll });
+      return items;
+    }
+
+    const items: ContextMenuItem[] = [];
+    if (book) {
+      items.push({
+        key: 'ai_critique',
+        label: '仅点评此段（省额度）',
+        icon: <Sparkles size={13} />,
+        onClick: () =>
+          setSelectionPopover({
+            mode: 'ai',
+            subMode: 'critique',
+            x: ctxMenu.x,
+            y: ctxMenu.y,
+            start: ctxMenu.start,
+            end: ctxMenu.end,
+            text: ctxMenu.text,
+          }),
+      });
+      items.push({
+        key: 'ai_rewrite',
+        label: '按要求局部改写…',
+        icon: <Edit3 size={13} />,
+        onClick: () =>
+          setSelectionPopover({
+            mode: 'ai',
+            subMode: 'rewrite',
+            x: ctxMenu.x,
+            y: ctxMenu.y,
+            start: ctxMenu.start,
+            end: ctxMenu.end,
+            text: ctxMenu.text,
+          }),
+      });
+      items.push({ key: 'sep1', label: '', separator: true });
+      items.push({
+        key: 'history',
+        label: '回退此段到历史版本…',
+        icon: <History size={13} />,
+        onClick: () =>
+          setSelectionPopover({
+            mode: 'history',
+            x: ctxMenu.x,
+            y: ctxMenu.y,
+            start: ctxMenu.start,
+            end: ctxMenu.end,
+            text: ctxMenu.text,
+          }),
+      });
+      items.push({ key: 'sep2', label: '', separator: true });
+
+      if (isShortWord) {
+        items.push({
+          key: 'term_allow',
+          label: `将「${trimmed}」加入白名单`,
+          icon: <ShieldCheck size={13} />,
+          onClick: () => void handleQuickTerm('allowlist'),
+        });
+        items.push({
+          key: 'term_ban',
+          label: `将「${trimmed}」加入禁用词`,
+          icon: <ShieldOff size={13} />,
+          danger: true,
+          onClick: () => void handleQuickTerm('ban'),
+        });
+        items.push({ key: 'sep_term', label: '', separator: true });
+      }
+
+      items.push({
+        key: 'tpl_pos',
+        label: '设为正面模板（标杆样文）…',
+        icon: <Star size={13} />,
+        onClick: () =>
+          setSelectionPopover({
+            mode: 'template',
+            polarity: 'positive',
+            x: ctxMenu.x,
+            y: ctxMenu.y,
+            start: ctxMenu.start,
+            end: ctxMenu.end,
+            text: ctxMenu.text,
+          }),
+      });
+      items.push({
+        key: 'tpl_neg',
+        label: '设为反面模板（避雷样句）…',
+        icon: <AlertTriangle size={13} />,
+        onClick: () =>
+          setSelectionPopover({
+            mode: 'template',
+            polarity: 'negative',
+            x: ctxMenu.x,
+            y: ctxMenu.y,
+            start: ctxMenu.start,
+            end: ctxMenu.end,
+            text: ctxMenu.text,
+          }),
+      });
+      items.push({
+        key: 'log_fix',
+        label: '记入错题表达库（带对照）…',
+        icon: <BookPlus size={13} />,
+        onClick: () => onOpenLogFix(ctxMenu.text, ''),
+      });
+      items.push({
+        key: 'quick_note',
+        label: '摘录到设定 / 角色声纹…',
+        icon: <BookmarkPlus size={13} />,
+        onClick: () =>
+          setSelectionPopover({
+            mode: 'note',
+            x: ctxMenu.x,
+            y: ctxMenu.y,
+            start: ctxMenu.start,
+            end: ctxMenu.end,
+            text: ctxMenu.text,
+          }),
+      });
+      items.push({ key: 'sep3', label: '', separator: true });
+    }
+
+    items.push({
+      key: 'find_sel',
+      label: '全章查找选中词',
+      icon: <Search size={13} />,
+      onClick: () => {
+        const q = trimmed.split('\n')[0].slice(0, 40);
+        setFindQuery(q);
+        setMatchIdx(0);
+        setShowFind(true);
+        setTimeout(() => findInputRef.current?.focus(), 0);
+      },
+    });
+    if (!isDoc) {
+      items.push({
+        key: 'split_sel',
+        label: '从此处拆分分块…',
+        icon: <Scissors size={13} />,
+        onClick: () => onOpenChunks(ctxMenu.start),
+      });
+    }
+    items.push({ key: 'sep4', label: '', separator: true });
+    items.push({ key: 'copy', label: '复制', icon: <Copy size={13} />, hint: 'Ctrl+C', onClick: () => void handleCopy() });
+    items.push({ key: 'cut', label: '剪切', hint: 'Ctrl+X', disabled: readOnly, onClick: () => void handleCut() });
+    items.push({ key: 'paste', label: '粘贴', hint: 'Ctrl+V', disabled: readOnly, onClick: () => void handlePaste() });
+    items.push({ key: 'select_all', label: '全选', hint: 'Ctrl+A', onClick: handleSelectAll });
+    return items;
+  }, [ctxMenu, book, isDoc, readOnly, content]);
 
   useEffect(() => {
     setViewMode((isDoc || assetKind === 'outline' || assetKind === 'prompt') && /\.md$/i.test(relPath) ? 'preview' : 'edit');
@@ -225,8 +538,6 @@ export function CenterEditor({
       setShowPrescan((v) => !v);
     }
   }, [prescanOpenSignal]);
-
-  const readOnly = isFinal && !unlockedFinal;
 
   const matches = useMemo(() => {
     if (!findQuery) return [];
@@ -874,6 +1185,7 @@ export function CenterEditor({
               onKeyUp={rememberScroll}
               onChange={(e) => onChange(e.target.value)}
               onKeyDown={handleKeyDown}
+              onContextMenu={handleTextareaContextMenu}
               placeholder="从左侧选择章节，或在右侧开始创作…"
             />
           </div>
@@ -901,6 +1213,38 @@ export function CenterEditor({
         <span>{dirty ? '● 有未保存修改' : '✓ 与磁盘同步'} · UTF-8 无 BOM · LF · {editorFontSize}px</span>
         <span>{isFinal ? 'FINAL 定稿保护中' : 'Ctrl+S 保存 · Ctrl+F/H 查找替换 · Ctrl+Shift+P 预检'}</span>
       </div>
+
+      {ctxMenu && (
+        <ContextMenu
+          x={ctxMenu.x}
+          y={ctxMenu.y}
+          items={ctxMenuItems}
+          onClose={() => setCtxMenu(null)}
+        />
+      )}
+
+      {selectionPopover && book && (
+        <SelectionToolPopover
+          state={selectionPopover}
+          book={book}
+          relPath={relPath}
+          chapterKey={chapterKey}
+          content={content}
+          baselineContent={baselineContent}
+          readOnly={readOnly}
+          characters={characters}
+          editorEngine={editorEngine}
+          hasDeepseek={hasDeepseek}
+          agyModels={agyModels}
+          currentAgyModel={currentAgyModel}
+          onReplaceRange={replaceRangeInEditor}
+          onOpenLogFix={onOpenLogFix}
+          onSendCritiqueToChat={onSendCritiqueToChat}
+          onPromptContextUpdated={onPromptContextUpdated}
+          onNotify={notify}
+          onClose={() => setSelectionPopover(null)}
+        />
+      )}
     </section>
   );
 }

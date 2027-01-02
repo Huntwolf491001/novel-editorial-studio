@@ -182,6 +182,8 @@ export interface PromptContextData {
   selfCheckCard: string;
   anchorsText: string;
   samples: { title: string; text: string }[];
+  negativeTemplates?: string[];
+  negativeBlock?: string;
   characters: PromptCharacter[];
 }
 
@@ -240,8 +242,47 @@ export interface SnapshotSummary {
   id: string;
   relPath: string;
   note: string;
+  source?: string;
   cjkChars: number;
   createdAt: string;
+}
+
+export interface SelectionInlineSegment {
+  type: 'equal' | 'added' | 'removed';
+  text: string;
+}
+
+export interface SelectionHistoryCandidate {
+  id: string;
+  label: string;
+  source: string;
+  createdAt: string;
+  text: string;
+  score: number;
+  inline: SelectionInlineSegment[];
+}
+
+export interface SelectionHistoryResult {
+  ok: boolean;
+  replaceStart: number;
+  replaceEnd: number;
+  currentText: string;
+  candidates: SelectionHistoryCandidate[];
+}
+
+export interface SelectionAiResult {
+  ok: boolean;
+  mode: 'critique' | 'rewrite';
+  engine: 'antigravity' | 'deepseek';
+  model: string;
+  critique?: string;
+  originalText?: string;
+  revisedText?: string;
+  reason?: string;
+  inline?: SelectionInlineSegment[];
+  estimatedInputChars: number;
+  relPath?: string;
+  chapterKey?: string;
 }
 
 export interface BookAuditRow {

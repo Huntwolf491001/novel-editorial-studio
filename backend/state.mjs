@@ -383,28 +383,66 @@ function getBookSnapshotsDir(slug) {
   return path.join(SNAPSHOTS_DIR, assertSlug(slug));
 }
 
-export function createSnapshot(slug, relPath, content, note = '') {
+export function createSnapshot(slug, relPath, content, note = '', meta = {}) {
   const dir = getBookSnapshotsDir(slug);
   fs.mkdirSync(dir, { recursive: true });
-  const id = `snap_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
   const text = String(content ?? '');
+  const source = String(meta?.source || 'manual').trim() || 'manual';
+  const normalizedRel = String(relPath || '');
+
+  // Deduplicate auto snapshots against the latest snapshot for the same relPath
+  if (source !== 'manual' && normalizedRel) {
+    const existing = listSnapshots(slug, normalizedRel);
+    if (existing.length > 0) {
+      try {
+        const latest = readSnapshot(slug, existing[0].id);
+        if (String(latest.content ?? '').trim() === text.trim()) {
+          return {
+            id: latest.id,
+            relPath: latest.relPath,
+            note: latest.note,
+            source: latest.source || 'manual',
+            cjkChars: latest.cjkChars,
+            createdAt: latest.createdAt,
+            deduped: true,
+          };
+        }
+      } catch {
+        // ignore read error and proceed creating snapshot
+      }
+    }
+  }
+
+  const id = `snap_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
   const payload = {
     id,
-    relPath: String(relPath || ''),
-    note: String(note || '').trim() || '手动快照',
+    relPath: normalizedRel,
+    note: String(note || '').trim() || (source === 'manual' ? '手动快照' : '自动留痕'),
+    source,
     cjkChars: countCjkChars(text),
     createdAt: new Date().toISOString(),
     content: text,
   };
   atomicWriteJson(path.join(dir, `${id}.json`), payload);
 
-  // Cap at latest 40 snapshots per book
-  const files = fs
-    .readdirSync(dir)
-    .filter((f) => f.endsWith('.json'))
-    .map((f) => ({ f, mtime: fs.statSync(path.join(dir, f)).mtimeMs }))
-    .sort((a, b) => b.mtime - a.mtime);
-  for (const old of files.slice(40)) {
+  // Separate retention caps: 40 manual + 80 auto snapshots per book (auto never evicts manual)
+  const manualEntries = [];
+  const autoEntries = [];
+  for (const f of fs.readdirSync(dir).filter((name) => name.endsWith('.json'))) {
+    const fp = path.join(dir, f);
+    try {
+      const data = JSON.parse(fs.readFileSync(fp, 'utf-8'));
+      const entry = { f, createdAt: String(data.createdAt || ''), mtime: fs.statSync(fp).mtimeMs };
+      if ((data.source || 'manual') === 'manual') manualEntries.push(entry);
+      else autoEntries.push(entry);
+    } catch {
+      autoEntries.push({ f, createdAt: '', mtime: fs.statSync(fp).mtimeMs });
+    }
+  }
+  const sortNewest = (a, b) => (b.createdAt.localeCompare(a.createdAt) || (b.mtime - a.mtime));
+  manualEntries.sort(sortNewest);
+  autoEntries.sort(sortNewest);
+  for (const old of [...manualEntries.slice(40), ...autoEntries.slice(80)]) {
     try {
       fs.unlinkSync(path.join(dir, old.f));
     } catch {
@@ -427,6 +465,7 @@ export function listSnapshots(slug, relPath = '') {
         id: data.id,
         relPath: data.relPath,
         note: data.note,
+        source: data.source || 'manual',
         cjkChars: data.cjkChars,
         createdAt: data.createdAt,
       });

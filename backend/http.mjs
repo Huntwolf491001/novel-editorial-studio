@@ -14,6 +14,7 @@ import {
   previewExternalDialog,
 } from './conversations.mjs';
 import {
+  appendQuickBookNote,
   buildPrompt,
   computeNextFinalSeq,
   deleteBook,
@@ -33,6 +34,7 @@ import {
   logFix,
   normalizeNovelText,
   parseExpressionLog,
+  quickAddBookTerm,
   readBookConfig,
   readBookFile,
   renameBookAssetFile,
@@ -40,11 +42,13 @@ import {
   resolveBookDir,
   runPrescan,
   saveBookFile,
+  saveStyleTemplate,
   splitAndSaveBookFile,
   splitIntoChunks,
   updateState,
   wrapAsTextCodeblock,
 } from './core.mjs';
+import { findSelectionHistory } from './diff.mjs';
 import { callDeepseekApi, testDeepseekConnection } from './deepseek.mjs';
 import { callGeminiApi, generateSplitHalf } from './gemini.mjs';
 import {
@@ -675,7 +679,9 @@ export function createStudioHttpServer({
         if (pathname === '/api/snapshots' && method === 'POST') {
           const body = await readJsonBody(req);
           const slug = body.book || state.activeBook;
-          const snap = createSnapshot(slug, body.relPath || '', body.content ?? '', body.note || '');
+          const snap = createSnapshot(slug, body.relPath || '', body.content ?? '', body.note || '', {
+            source: body.source || 'manual',
+          });
           sendJson(res, 200, { ok: true, snapshot: snap });
           return;
         }
@@ -1339,12 +1345,167 @@ export function createStudioHttpServer({
         if (pathname === '/api/file' && method === 'POST') {
           const body = await readJsonBody(req);
           const slug = body.book || state.activeBook;
+          const relNorm = String(body.relPath || '').replace(/\\/g, '/');
+          if (relNorm && /^(drafts|finals)\//.test(relNorm) && !relNorm.startsWith('.')) {
+            try {
+              const prev = readBookFile(repoPath, slug, relNorm);
+              if (prev?.content && prev.content.trim() !== String(body.content ?? '').trim()) {
+                createSnapshot(slug, relNorm, prev.content, body.snapshotNote || '保存前自动留痕', {
+                  source: body.snapshotSource || 'user_save',
+                });
+              }
+            } catch {
+              // ignore missing previous file or snapshot failure
+            }
+          }
           const saved = saveBookFile(repoPath, slug, body.relPath, body.content, {
             normalize: Boolean(body.normalize),
             stripLeadingTitle: Boolean(body.stripLeadingTitle),
             trailingNewline: Boolean(body.trailingNewline),
           });
           sendJson(res, 200, saved);
+          return;
+        }
+
+        if (pathname === '/api/selection/history' && method === 'POST') {
+          const body = await readJsonBody(req);
+          const slug = body.book || state.activeBook;
+          const relPath = String(body.relPath || '').replace(/\\/g, '/');
+          const chapterKey = String(body.chapterKey || '');
+          const currentContent = String(body.content ?? '');
+          const sources = [];
+
+          if (typeof body.baselineContent === 'string' && body.baselineContent.trim()) {
+            sources.push({
+              id: 'baseline',
+              label: '打开文件时的原样',
+              source: 'baseline',
+              createdAt: '',
+              content: body.baselineContent,
+            });
+          }
+
+          if (relPath) {
+            const snaps = listSnapshots(slug, relPath).slice(0, 25);
+            for (const s of snaps) {
+              try {
+                const full = readSnapshot(slug, s.id);
+                sources.push({
+                  id: s.id,
+                  label: s.note || '历史快照',
+                  source: s.source || 'manual',
+                  createdAt: s.createdAt || '',
+                  content: full.content || '',
+                });
+              } catch {
+                // skip unreadable snapshot
+              }
+            }
+          }
+
+          if (chapterKey) {
+            try {
+              const allFiles = listBookFiles(repoPath, slug);
+              const siblings = [...(allFiles.drafts || []), ...(allFiles.finals || [])]
+                .filter((f) => f.chapterKey === chapterKey && f.relPath.replace(/\\/g, '/') !== relPath)
+                .sort((a, b) => (b.mtimeMs || 0) - (a.mtimeMs || 0))
+                .slice(0, 10);
+              for (const sib of siblings) {
+                try {
+                  const data = readBookFile(repoPath, slug, sib.relPath);
+                  sources.push({
+                    id: `sib_${sib.relPath}`,
+                    label: sib.group === 'final' ? `同章定稿 ${sib.name}` : `同章版本 ${sib.name}`,
+                    source: 'sibling',
+                    createdAt: sib.mtimeMs ? new Date(sib.mtimeMs).toISOString() : '',
+                    content: data.content || '',
+                  });
+                } catch {
+                  // skip
+                }
+              }
+            } catch {
+              // skip
+            }
+          }
+
+          const result = findSelectionHistory({
+            currentContent,
+            selectionStart: body.selectionStart ?? 0,
+            selectionEnd: body.selectionEnd ?? body.selectionStart ?? 0,
+            sources,
+          });
+          sendJson(res, 200, { ok: true, ...result });
+          return;
+        }
+
+        if (pathname === '/api/selection/ai' && method === 'POST') {
+          const body = await readJsonBody(req);
+          const slug = body.book || state.activeBook;
+          const result = await relay.runSelectionAction({
+            book: slug,
+            relPath: body.relPath || '',
+            chapterKey: body.chapterKey || '',
+            mode: body.mode || 'critique',
+            selectedText: body.selectedText || '',
+            beforeContext: body.beforeContext || '',
+            afterContext: body.afterContext || '',
+            instruction: body.instruction || '',
+            includeContext: body.includeContext !== false,
+            useSession: Boolean(body.useSession),
+            engine: body.engine || 'auto',
+            model: body.model || '',
+          });
+          sendJson(res, 200, result);
+          return;
+        }
+
+        if (pathname === '/api/style-template' && method === 'POST') {
+          const body = await readJsonBody(req);
+          const slug = body.book || state.activeBook;
+          const resTpl = saveStyleTemplate({
+            repoPath,
+            slug,
+            polarity: body.polarity || 'positive',
+            text: body.text || '',
+            tag: body.tag || '',
+            note: body.note || '',
+            chapterKey: body.chapterKey || 'Ch',
+          });
+          const promptContext = getPromptContext(repoPath, slug, readBookConfig(repoPath, slug));
+          sendJson(res, 200, { ...resTpl, promptContext });
+          return;
+        }
+
+        if (pathname === '/api/book-config/quick-term' && method === 'POST') {
+          const body = await readJsonBody(req);
+          const slug = body.book || state.activeBook;
+          const resTerm = quickAddBookTerm({
+            repoPath,
+            slug,
+            term: body.term || '',
+            mode: body.mode || 'allowlist',
+            category: body.category || 'forced_imagery_terms',
+          });
+          sendJson(res, 200, resTerm);
+          return;
+        }
+
+        if (pathname === '/api/book-note/append' && method === 'POST') {
+          const body = await readJsonBody(req);
+          const slug = body.book || state.activeBook;
+          const resNote = appendQuickBookNote({
+            repoPath,
+            slug,
+            target: body.target || 'story_bible',
+            sectionTitle: body.sectionTitle || '',
+            characterName: body.characterName || '',
+            quote: body.quote || '',
+            note: body.note || '',
+            chapterKey: body.chapterKey || 'Ch',
+          });
+          const promptContext = getPromptContext(repoPath, slug, readBookConfig(repoPath, slug));
+          sendJson(res, 200, { ...resNote, promptContext });
           return;
         }
 

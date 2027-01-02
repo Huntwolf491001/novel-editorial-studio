@@ -26,7 +26,7 @@ import {
   runPrescan,
   saveBookFile,
 } from './core.mjs';
-import { diffParagraphs } from './diff.mjs';
+import { computeInlineDiff, diffParagraphs } from './diff.mjs';
 import { countCjkChars, extractTailSentences } from './format.mjs';
 import { runGeminiWriter } from './gemini.mjs';
 import { buildEditorWebOnboardingPrompt, generateHandoffBrief } from './handoff.mjs';
@@ -35,6 +35,7 @@ import { buildSmartContextForChapter, mergeMemoryUpdate } from './memory.mjs';
 import { buildLocalWriterPrompt, numberParagraphs, parsePatchResponse } from './patch.mjs';
 import {
   DEFAULT_GUARDRAILS,
+  createSnapshot,
   loadBookDialogs,
   loadState,
   updateBookDialogs,
@@ -445,6 +446,15 @@ export function createRelayOrchestrator({
       .join('\n\n');
   }
 
+  function safeAutoSnapshot(slug, relPath, content, note, source) {
+    try {
+      if (!slug || !relPath || !String(content || '').trim()) return;
+      createSnapshot(slug, relPath, content, note, { source });
+    } catch {
+      // Never let snapshot errors break relay workflows
+    }
+  }
+
   function setStatus(patch) {
     lastStatus = {
       ...lastStatus,
@@ -826,6 +836,8 @@ export function createRelayOrchestrator({
       });
       const patched = parsePatchResponse(dsRes.text, normalizedRaw);
       const auditedText = patched.patchedText;
+      safeAutoSnapshot(book, v1RelPath, normalizedRaw, '初稿审校前（Gemini原稿）', 'ai_before');
+      safeAutoSnapshot(book, v1RelPath, auditedText, 'DeepSeek初稿审校后', 'ai_after');
       saveBookFile(repoPath, book, v1RelPath, auditedText, { normalize: true });
       const finalScan = await runPrescan({ repoPath, slug: book, relPath: v1RelPath, beforeRelPath: rawRelPath, historyRelPaths: 'auto' });
       const diff = enrichHunksWithNotes(diffParagraphs(normalizedRaw, auditedText), patched.editNotes);
@@ -940,6 +952,8 @@ export function createRelayOrchestrator({
         const diskAfter = readBookFile(repoPath, book, v1RelPath).content;
         if (diskAfter.trim() && diskAfter.trim() !== normalizedRaw.trim()) {
           auditedText = normalizeNovelText(diskAfter, { trailingNewline: false });
+          safeAutoSnapshot(book, v1RelPath, normalizedRaw, '反重力初稿审校前（Gemini原稿）', 'ai_before');
+          safeAutoSnapshot(book, v1RelPath, auditedText, '反重力初稿审校后', 'ai_after');
           saveBookFile(repoPath, book, v1RelPath, auditedText, { normalize: false });
         } else {
           // Graceful fallback if runner emitted <REVISED_TEXT> instead of editing file
@@ -2314,6 +2328,10 @@ export function createRelayOrchestrator({
           }
         }
       }
+      if (proposedEditCount > 0) {
+        safeAutoSnapshot(book, editorContext.relPath, beforeText, '反重力对话改稿前', 'ai_before');
+        safeAutoSnapshot(book, editorContext.relPath, patched.patchedText, '反重力对话改稿后', 'ai_after');
+      }
       const msg = makeMsg('assistant', agRes.text, {
         kind: 'direct',
         model: state.agyModel,
@@ -2887,6 +2905,149 @@ export function createRelayOrchestrator({
     return { ok: true, ...briefResult, targetEngine, resumed: false };
   }
 
+  async function runSelectionAction({
+    book,
+    relPath = '',
+    chapterKey = '',
+    mode = 'critique',
+    selectedText = '',
+    beforeContext = '',
+    afterContext = '',
+    instruction = '',
+    includeContext = true,
+    useSession = false,
+    engine = 'auto',
+    model = '',
+  }) {
+    const cleanSelected = String(selectedText || '');
+    if (!cleanSelected.trim()) {
+      throw new Error('请先在编辑区选中需要处理的文字');
+    }
+    const state = loadState();
+    const repoPath = state.repoPath;
+    const hasDeepseek = Boolean(state.deepseekApiKey && state.deepseekApiKey.trim());
+    let chosenEngine = engine;
+    if (chosenEngine !== 'deepseek' && chosenEngine !== 'antigravity') {
+      if (state.editorEngine === 'deepseek') chosenEngine = 'deepseek';
+      else if (state.editorEngine === 'antigravity') chosenEngine = 'antigravity';
+      else chosenEngine = hasDeepseek ? 'deepseek' : 'antigravity';
+    }
+    if (chosenEngine === 'deepseek' && !hasDeepseek) {
+      throw new Error('未配置 DeepSeek API Key，请切换到反重力或先在设置中填写 Key');
+    }
+
+    const beforeSnippet = includeContext && beforeContext ? clipText(String(beforeContext).trim(), 150) : '';
+    const afterSnippet = includeContext && afterContext ? clipText(String(afterContext).trim(), 150) : '';
+    const ctxBlock =
+      beforeSnippet || afterSnippet
+        ? [
+            '【仅供理解指代与接气的相邻句（不要修改、不要输出）】',
+            beforeSnippet ? `前句：${beforeSnippet}` : '',
+            afterSnippet ? `后句：${afterSnippet}` : '',
+            '',
+          ]
+            .filter(Boolean)
+            .join('\n')
+        : '';
+
+    const isRewrite = mode === 'rewrite';
+    const userInstruction = String(instruction || '').trim() || (isRewrite ? '自然去AI味、保留原意与人称、语言干脆落地' : '');
+
+    const prompt = isRewrite
+      ? [
+          '你是中文小说精修编辑。这是一个省额度局部改写微任务，请只改写下面【待改写片段】。',
+          ctxBlock,
+          '【待改写片段】',
+          cleanSelected,
+          '',
+          `【修改要求】${userInstruction}`,
+          '【严格输出格式】',
+          '- 把改写后的片段完整放在 `<SELECTION_REPLACE>...</SELECTION_REPLACE>` 内。',
+          '- 严禁把前句/后句放进标签内，也不要复述解释。',
+          '- 可在末尾附一行 `<REASON>不超过25字的修改理由</REASON>`。',
+        ]
+          .filter(Boolean)
+          .join('\n')
+      : [
+          '你是资深中文小说编辑。这是一个省额度局部诊断微任务，请只点评下面【选中片段】，不要客套、不要复述全文。',
+          ctxBlock,
+          '【选中片段】',
+          cleanSelected,
+          userInstruction ? `\n【监制关注点】${userInstruction}` : '',
+          '',
+          '请用简短精炼的中文（不超过200字）直接给出：1）主要问题（AI味/节奏/逻辑/人设口吻等）；2）1～2条具体可执行的修改方向。',
+        ]
+          .filter(Boolean)
+          .join('\n');
+
+    const info = useSession ? getActiveSessionInfo(book, 'antigravity') : { sessionId: '', messages: [] };
+    let rawText = '';
+    let usedModel = '';
+
+    if (chosenEngine === 'deepseek') {
+      const dsRes = await deepseekRunner({
+        ...getDeepseekConfig(state),
+        prompt,
+        history: useSession ? info.messages.slice(-6).map((m) => ({ role: m.role === 'user' ? 'user' : 'assistant', text: m.text })) : [],
+        temperature: isRewrite ? 0.55 : 0.4,
+        maxTokens: 1200,
+      });
+      rawText = String(dsRes.text || '').trim();
+      usedModel = dsRes.model || state.deepseekModel || 'deepseek-chat';
+    } else {
+      const agRes = await agyRunner({
+        prompt,
+        cwd: repoPath,
+        model: model || state.agyModel,
+        ...getAgyOrchestratorOpts(state),
+        customPath: state.agyPath,
+        resumeSessionId: useSession ? info.sessionId : '',
+        allowTools: false,
+      });
+      rawText = String(agRes.text || '').trim();
+      usedModel = model || state.agyModel || '';
+    }
+
+    if (!isRewrite) {
+      return {
+        ok: true,
+        mode: 'critique',
+        engine: chosenEngine,
+        model: usedModel,
+        critique: rawText,
+        estimatedInputChars: prompt.length,
+        relPath,
+        chapterKey,
+      };
+    }
+
+    const extracted = extractTag(rawText, 'SELECTION_REPLACE');
+    const reason = extractTag(rawText, 'REASON').trim();
+    let revisedText = extracted
+      ? extracted.replace(/^\r?\n/, '').replace(/\r?\n$/, '')
+      : rawText
+          .replace(/<REASON>[\s\S]*?<\/REASON>/gi, '')
+          .replace(/```(?:text|markdown|md)?\s*/gi, '')
+          .replace(/```/g, '')
+          .trim();
+
+    if (!revisedText) revisedText = cleanSelected;
+
+    return {
+      ok: true,
+      mode: 'rewrite',
+      engine: chosenEngine,
+      model: usedModel,
+      originalText: cleanSelected,
+      revisedText,
+      reason,
+      inline: computeInlineDiff(cleanSelected, revisedText),
+      estimatedInputChars: prompt.length,
+      relPath,
+      chapterKey,
+    };
+  }
+
   return {
     getStatus,
     getInterruptedTask,
@@ -2902,5 +3063,6 @@ export function createRelayOrchestrator({
     distillExpressionLog,
     previewHandoff,
     executeHandoff,
+    runSelectionAction,
   };
 }

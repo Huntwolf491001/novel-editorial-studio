@@ -1209,7 +1209,11 @@ export default function App() {
       const saveTarget = reviewSession.savedRelPath || activeRelPath;
       if (saveTarget && !isFinal && !isDoc) {
         try {
-          await studio.saveFile(boot.activeBook, saveTarget, merged, { normalize: false });
+          await studio.saveFile(boot.activeBook, saveTarget, merged, {
+            normalize: false,
+            snapshotNote: '应用审查修订前自动留痕',
+            snapshotSource: 'review_apply',
+          });
           setSavedContent(merged);
           setBaselineContent(merged);
         } catch {
@@ -1580,6 +1584,22 @@ export default function App() {
                 : undefined
             }
             onOpenLogFix={(orig, revised) => setLogFixModal({ chapter: activeChapterKey, orig, revised })}
+            book={boot.activeBook}
+            chapterKey={activeChapterKey}
+            baselineContent={baselineContent}
+            characters={boot.promptContext?.characters || []}
+            editorEngine={boot.state.editorEngine || 'antigravity'}
+            hasDeepseek={Boolean(boot.state.hasDeepseekApiKey)}
+            agyModels={boot.agyStatus?.models || []}
+            currentAgyModel={boot.state.agyModel || ''}
+            onNotify={showToast}
+            onSendCritiqueToChat={(txt) =>
+              void studio
+                .sendDirectChat({ book: boot.activeBook, target: 'antigravity', message: txt })
+                .catch((err) => showToast(`发送失败：${(err as Error).message}`))
+            }
+            onPromptContextUpdated={(pc) => setBoot((prev) => (prev ? { ...prev, promptContext: pc } : prev))}
+            onBookConfigUpdated={(cfg) => setBoot((prev) => (prev ? { ...prev, bookConfig: cfg } : prev))}
             verifying={relayStatus.stage === 'antigravity_verifying'}
             prescan={prescan}
             versions={currentVersions}
