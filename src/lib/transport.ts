@@ -68,9 +68,11 @@ export interface StudioEvents {
     sourceLabel?: string;
     targetFinalFilename?: string;
     userContent?: string;
+    revisedText?: string;
+    prescan?: PrescanResult;
     diff: { summary: ReviewSession['summary']; hunks: ReviewSession['hunks'] };
   }) => void;
-  onReviewPassed?: (info: { book: string; chapterKey: string; finalRelPath: string; content: string; cjkChars: number }) => void;
+  onReviewPassed?: (info: { book: string; chapterKey: string; sourceRelPath?: string; finalRelPath: string; content: string; cjkChars: number }) => void;
   onReviewReadyToFinalize?: (info: ReviewReadyToFinalize) => void;
   onDesktopOverwriteConfirm?: (info: { book: string; chapterKey: string; sourceRelPath: string; targetFilename: string; content: string; existingPath: string; diffSummary?: { charDelta: number; modified: number; added: number; removed: number } }) => void;
   onRelayError?: (info: { error: string }) => void;
@@ -353,6 +355,41 @@ class StudioTransport {
   async normalizeText(content: string) {
     if (IS_MCP) return this.callMcp<{ content: string; codeblock: string }>('studio_app_normalize', { content });
     return this.callHttp<{ content: string; codeblock: string }>('/api/format', { method: 'POST', body: JSON.stringify({ content }) });
+  }
+
+  async exportEditorContent(payload: {
+    content: string;
+    format: 'txt' | 'md' | 'docx';
+    filenameBase?: string;
+    title?: string;
+    isMarkdown?: boolean;
+  }): Promise<{ canceled: boolean; filePath?: string; filename: string }> {
+    const data = await this.callHttp<{ ok: boolean; filename: string; mimeType: string; base64: string; sizeBytes: number }>(
+      '/api/export/content',
+      { method: 'POST', body: JSON.stringify(payload) }
+    );
+    if (window.electronAPI?.saveExportFile) {
+      const saved = await window.electronAPI.saveExportFile({
+        defaultFilename: data.filename,
+        base64: data.base64,
+        format: payload.format,
+      });
+      if (!saved.ok) throw new Error(saved.error || '导出保存失败');
+      return { canceled: Boolean(saved.canceled), filePath: saved.filePath, filename: data.filename };
+    }
+    const bin = atob(data.base64);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    const blob = new Blob([bytes], { type: data.mimeType });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = data.filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    return { canceled: false, filename: data.filename };
   }
 
   async splitChunks(content: string, targetChars = 4500): Promise<{ chunks: ChunkItem[] }> {

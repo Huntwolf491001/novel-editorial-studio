@@ -1813,7 +1813,7 @@ export function createRelayOrchestrator({
           if (fin.needsOverwriteConfirm) {
             broadcast('desktop-overwrite-confirm', { book, chapterKey, sourceRelPath: savedRelPath, targetFilename: finalName, content: normalizedUser, existingPath: fin.existingPath, diffSummary: fin.diffSummary });
           } else {
-            broadcast('review-passed', { book, chapterKey, finalRelPath: fin.finalRelPath, exportedPath: fin.exportedPath, cjkChars: fin.cjkChars, content: normalizedUser, learningSummary });
+            broadcast('review-passed', { book, chapterKey, sourceRelPath: savedRelPath, finalRelPath: fin.finalRelPath, exportedPath: fin.exportedPath, cjkChars: fin.cjkChars, content: normalizedUser, learningSummary });
           }
           activeRun = null;
           setStatus({ running: false, stage: 'done', message: `终审通过，已落入 ${finalName}`, book, chapterKey });
@@ -1822,10 +1822,15 @@ export function createRelayOrchestrator({
 
         const revisedText = parsedRevised || normalizedUser;
         const diff = enrichHunksWithNotes(diffParagraphs(normalizedUser, revisedText), parsedNotes || []);
-        appendChat(book, 'antigravity', makeMsg('assistant', rawText, { kind: 'verdict_fix', engine: engineTag, editCount: diff.summary.modified + diff.summary.added + diff.summary.removed, learningSummary }));
-        broadcast('review-revisions', { book, chapterKey, savedRelPath, targetFinalFilename: finalName, userContent: normalizedUser, revisedText, diff, prescan: scan, learningSummary });
+        const editCount = diff.summary.modified + diff.summary.added + diff.summary.removed;
+        appendChat(book, 'antigravity', makeMsg('assistant', rawText, { kind: 'verdict_fix', engine: engineTag, editCount, learningSummary }));
+        if (editCount > 0) {
+          broadcast('review-revisions', { book, chapterKey, savedRelPath, targetFinalFilename: finalName, userContent: normalizedUser, revisedText, diff, prescan: scan, learningSummary });
+          setStatus({ running: false, stage: 'done', message: `发现 ${editCount} 处客观修改，已在编辑区高亮等待你确认`, book, chapterKey });
+        } else {
+          setStatus({ running: false, stage: 'done', message: '标记需修正但未产出可定位的正文改动，请查看右侧具体说明', book, chapterKey });
+        }
         activeRun = null;
-        setStatus({ running: false, stage: 'done', message: `发现 ${diff.summary.modified + diff.summary.added + diff.summary.removed} 处客观修改，已在编辑区高亮等待你确认`, book, chapterKey });
         return { verdict: 'NEEDS_FIX', savedRelPath, targetFinalFilename: finalName, revisedText, diff, prescan: scan, learningSummary };
       };
 
@@ -1959,6 +1964,18 @@ export function createRelayOrchestrator({
             const after = fs.readFileSync(stagingAbs, 'utf-8').replace(/^\uFEFF/, '');
             if (after.trim() && after.trim() !== normalizedUser.trim()) {
               stagingRevised = normalizeNovelText(after, { trailingNewline: false });
+            }
+          }
+          // Defensive fallback: if the model edited savedRelPath instead of .review_staging.md
+          if (!stagingRevised) {
+            try {
+              const diskSaved = readBookFile(repoPath, book, savedRelPath).content.replace(/^\uFEFF/, '');
+              if (diskSaved.trim() && diskSaved.trim() !== normalizedUser.trim()) {
+                stagingRevised = normalizeNovelText(diskSaved, { trailingNewline: false });
+                saveBookFile(repoPath, book, savedRelPath, normalizedUser, { normalize: false });
+              }
+            } catch {
+              // ignore fallback read error
             }
           }
         } finally {
@@ -2149,6 +2166,7 @@ export function createRelayOrchestrator({
           broadcast('review-passed', {
             book,
             chapterKey,
+            sourceRelPath: savedRelPath,
             finalRelPath: fin.finalRelPath,
             exportedPath: fin.exportedPath,
             cjkChars: fin.cjkChars,
@@ -2162,41 +2180,76 @@ export function createRelayOrchestrator({
         return { verdict: 'PASS', finalized: fin, savedRelPath, targetFinalFilename: finalName, suggestedTitles, learningSummary };
       }
 
-      const revisedText = stagingRevised || extractRevisedText(agRes.text, normalizedUser);
       const editNotes = parseJsonArrayTag(agRes.text, 'EDIT_NOTES');
+      let revisedText = stagingRevised;
+      if (!revisedText) {
+        const patchedFallback = parsePatchResponse(agRes.text, normalizedUser);
+        if (patchedFallback.appliedCount > 0 && patchedFallback.patchedText.trim() !== normalizedUser.trim()) {
+          revisedText = patchedFallback.patchedText;
+        } else {
+          revisedText = extractRevisedText(agRes.text, normalizedUser);
+        }
+      }
+      if (revisedText.trim() === normalizedUser.trim() && Array.isArray(editNotes) && editNotes.length > 0) {
+        let patchedByNotes = normalizedUser;
+        for (const note of editNotes) {
+          const orig = typeof note?.orig === 'string' ? note.orig : '';
+          const rev = typeof note?.revised === 'string' ? note.revised : '';
+          if (orig && rev && orig !== rev && patchedByNotes.includes(orig)) {
+            const firstIdx = patchedByNotes.indexOf(orig);
+            const secondIdx = patchedByNotes.indexOf(orig, firstIdx + 1);
+            if (secondIdx === -1) {
+              patchedByNotes = patchedByNotes.slice(0, firstIdx) + rev + patchedByNotes.slice(firstIdx + orig.length);
+            }
+          }
+        }
+        if (patchedByNotes.trim() !== normalizedUser.trim()) {
+          revisedText = normalizeNovelText(patchedByNotes, { trailingNewline: false });
+        }
+      }
       const diff = enrichHunksWithNotes(diffParagraphs(normalizedUser, revisedText), editNotes);
+      const editCount = diff.summary.modified + diff.summary.added + diff.summary.removed;
 
       appendChat(
         book,
         'antigravity',
         makeMsg('assistant', agRes.text, {
           kind: 'verdict_fix',
-          editCount: diff.summary.modified + diff.summary.added + diff.summary.removed,
+          editCount,
           learningSummary,
         })
       );
 
-      broadcast('review-revisions', {
-        book,
-        chapterKey,
-        savedRelPath,
-        targetFinalFilename: finalName,
-        userContent: normalizedUser,
-        revisedText,
-        diff,
-        prescan: scan,
-        learningSummary,
-      });
+      if (editCount > 0) {
+        broadcast('review-revisions', {
+          book,
+          chapterKey,
+          savedRelPath,
+          targetFinalFilename: finalName,
+          userContent: normalizedUser,
+          revisedText,
+          diff,
+          prescan: scan,
+          learningSummary,
+        });
+        setStatus({
+          running: false,
+          stage: 'done',
+          message: `反重力发现 ${editCount} 处客观修改，已在编辑区高亮等待你确认`,
+          book,
+          chapterKey,
+        });
+      } else {
+        setStatus({
+          running: false,
+          stage: 'done',
+          message: '反重力标记需修正但未产出可定位的正文改动，请查看右侧具体说明',
+          book,
+          chapterKey,
+        });
+      }
 
       activeRun = null;
-      setStatus({
-        running: false,
-        stage: 'done',
-        message: `反重力发现 ${diff.summary.modified + diff.summary.added + diff.summary.removed} 处客观修改，已在编辑区高亮等待你确认`,
-        book,
-        chapterKey,
-      });
-
       return { verdict: 'NEEDS_FIX', savedRelPath, targetFinalFilename: finalName, revisedText, diff, prescan: scan, learningSummary };
     } catch (err) {
       const quotaHit = handleAgyFailure(err, {
@@ -2446,6 +2499,8 @@ export function createRelayOrchestrator({
           const editCount = diff.summary.modified + diff.summary.added + diff.summary.removed;
           if (editCount > 0) {
             proposedEditCount = editCount;
+            safeAutoSnapshot(book, editorContext.relPath, beforeText, '反重力对话改稿前', 'ai_before');
+            safeAutoSnapshot(book, editorContext.relPath, patched.patchedText, '反重力对话改稿后', 'ai_after');
             broadcast('review-revisions', {
               book,
               chapterKey: editorContext.chapterKey || 'ch',
@@ -2457,10 +2512,6 @@ export function createRelayOrchestrator({
             });
           }
         }
-      }
-      if (proposedEditCount > 0) {
-        safeAutoSnapshot(book, editorContext.relPath, beforeText, '反重力对话改稿前', 'ai_before');
-        safeAutoSnapshot(book, editorContext.relPath, patched.patchedText, '反重力对话改稿后', 'ai_after');
       }
       const msg = makeMsg('assistant', agRes.text, {
         kind: 'direct',
@@ -2801,7 +2852,7 @@ export function createRelayOrchestrator({
         }
         const fin = finalizeChapter({ repoPath, desktopExportDir: state.desktopExportDir, slug: targetBook, sourceRelPath: savedRelPath, targetFilename: finalName, contentOverride: normalizedUser, stripLeadingTitle: true, alsoExportDesktop: shouldExportDesktop, overwriteDesktop: false });
         appendChat(targetBook, 'antigravity', makeMsg('assistant', cleanReply, { kind: 'verdict_pass', engine: 'gemini_web', finalRelPath: fin.needsOverwriteConfirm ? '' : fin.finalRelPath, suggestedTitles, learningSummary }));
-        if (!fin.needsOverwriteConfirm) broadcast('review-passed', { book: targetBook, chapterKey: targetChapter, finalRelPath: fin.finalRelPath, exportedPath: fin.exportedPath, cjkChars: fin.cjkChars, content: normalizedUser, learningSummary });
+        if (!fin.needsOverwriteConfirm) broadcast('review-passed', { book: targetBook, chapterKey: targetChapter, sourceRelPath: savedRelPath, finalRelPath: fin.finalRelPath, exportedPath: fin.exportedPath, cjkChars: fin.cjkChars, content: normalizedUser, learningSummary });
         activeRun = null;
         setStatus({ running: false, stage: 'done', message: `终审通过，已落入 ${finalName}`, book: targetBook, chapterKey: targetChapter });
         return { ok: true, kind: 'verify', verdict: 'PASS', finalized: fin };
@@ -2809,10 +2860,15 @@ export function createRelayOrchestrator({
 
       const revisedText = patched.appliedCount > 0 ? patched.patchedText : normalizedUser;
       const diff = enrichHunksWithNotes(diffParagraphs(normalizedUser, revisedText), patched.editNotes);
-      appendChat(targetBook, 'antigravity', makeMsg('assistant', cleanReply, { kind: 'verdict_fix', engine: 'gemini_web', editCount: diff.summary.modified + diff.summary.added + diff.summary.removed, learningSummary }));
-      broadcast('review-revisions', { book: targetBook, chapterKey: targetChapter, savedRelPath, targetFinalFilename: finalName, userContent: normalizedUser, revisedText, diff, prescan: scan, learningSummary });
+      const editCount = diff.summary.modified + diff.summary.added + diff.summary.removed;
+      appendChat(targetBook, 'antigravity', makeMsg('assistant', cleanReply, { kind: 'verdict_fix', engine: 'gemini_web', editCount, learningSummary }));
+      if (editCount > 0) {
+        broadcast('review-revisions', { book: targetBook, chapterKey: targetChapter, savedRelPath, targetFinalFilename: finalName, userContent: normalizedUser, revisedText, diff, prescan: scan, learningSummary });
+        setStatus({ running: false, stage: 'done', message: `发现 ${editCount} 处客观修改，已在编辑区高亮等待你确认`, book: targetBook, chapterKey: targetChapter });
+      } else {
+        setStatus({ running: false, stage: 'done', message: '标记需修正但未产出可定位的正文改动，请查看右侧具体说明', book: targetBook, chapterKey: targetChapter });
+      }
       activeRun = null;
-      setStatus({ running: false, stage: 'done', message: `发现 ${diff.summary.modified + diff.summary.added + diff.summary.removed} 处客观修改，已在编辑区高亮等待你确认`, book: targetBook, chapterKey: targetChapter });
       return { ok: true, kind: 'verify', verdict: 'NEEDS_FIX', diff };
     }
 

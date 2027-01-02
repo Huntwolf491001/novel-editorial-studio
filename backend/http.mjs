@@ -56,6 +56,7 @@ import {
   wrapAsTextCodeblock,
 } from './core.mjs';
 import { findSelectionHistory } from './diff.mjs';
+import { exportEditorContent } from './export.mjs';
 import { callDeepseekApi, testDeepseekConnection } from './deepseek.mjs';
 import { callGeminiApi, generateSplitHalf } from './gemini.mjs';
 import {
@@ -1257,6 +1258,25 @@ export function createStudioHttpServer({
           const slug = body.book || state.activeBook;
           const resExp = exportFullBookManuscript(repoPath, slug);
           sendJson(res, 200, resExp);
+          return;
+        }
+
+        if (pathname === '/api/export/content' && method === 'POST') {
+          const body = await readJsonBody(req);
+          const resExp = exportEditorContent({
+            content: body.content,
+            format: body.format,
+            filenameBase: body.filenameBase || 'chapter',
+            title: body.title || '',
+            isMarkdown: Boolean(body.isMarkdown),
+          });
+          sendJson(res, 200, {
+            ok: true,
+            filename: resExp.filename,
+            mimeType: resExp.mimeType,
+            base64: resExp.buffer.toString('base64'),
+            sizeBytes: resExp.sizeBytes,
+          });
           return;
         }
 

@@ -13,6 +13,7 @@ import {
   CheckCheck,
   ClipboardCopy,
   Copy,
+  Download,
   Edit3,
   FileCheck2,
   GitCompare,
@@ -65,6 +66,9 @@ interface CenterEditorProps {
   onChangeFontSize: (size: number) => void;
   onChange: (value: string) => void;
   onSave: () => void;
+  onExportCurrent?: (format: 'txt' | 'md' | 'docx') => void;
+  otherPendingReview?: { relPath: string; name: string; count: number } | null;
+  onJumpToPendingReview?: () => void;
   onNormalize: () => void;
   onCopyCodeblock: () => void;
   onCompleteReview: () => void;
@@ -129,6 +133,9 @@ export function CenterEditor({
   onChangeFontSize,
   onChange,
   onSave,
+  onExportCurrent,
+  otherPendingReview = null,
+  onJumpToPendingReview,
   onNormalize,
   onCopyCodeblock,
   onCompleteReview,
@@ -187,6 +194,8 @@ export function CenterEditor({
   const [showPrescan, setShowPrescan] = useState(false);
   const [showMoreMenu, setShowMoreMenu] = useState(false);
   const moreMenuRef = useRef<HTMLDivElement | null>(null);
+  const [showExportMenu, setShowExportMenu] = useState(false);
+  const exportMenuRef = useRef<HTMLDivElement | null>(null);
   const [beforeRelPath, setBeforeRelPath] = useState('');
   const [editingHunkId, setEditingHunkId] = useState<string | null>(null);
   const isMarkdownDoc = (isDoc || assetKind === 'outline' || assetKind === 'prompt') && /\.md$/i.test(relPath);
@@ -500,6 +509,15 @@ export function CenterEditor({
     window.addEventListener('mousedown', onDown);
     return () => window.removeEventListener('mousedown', onDown);
   }, [showMoreMenu]);
+
+  useEffect(() => {
+    if (!showExportMenu) return;
+    const onDown = (e: MouseEvent) => {
+      if (exportMenuRef.current && !exportMenuRef.current.contains(e.target as Node)) setShowExportMenu(false);
+    };
+    window.addEventListener('mousedown', onDown);
+    return () => window.removeEventListener('mousedown', onDown);
+  }, [showExportMenu]);
 
   // Find & Replace
   const [showFind, setShowFind] = useState(false);
@@ -904,6 +922,19 @@ export function CenterEditor({
         </div>
       )}
 
+      {otherPendingReview && onJumpToPendingReview && (
+        <div className="alert-banner warn" style={{ borderRadius: 0 }}>
+          <span>
+            本章版本「{otherPendingReview.name}」有 {otherPendingReview.count} 处待确认的 AI 修改
+          </span>
+          <div style={{ display: 'flex', gap: 6 }}>
+            <button className="btn btn-sm btn-primary" onClick={onJumpToPendingReview}>
+              查看高亮修改
+            </button>
+          </div>
+        </div>
+      )}
+
       <div className="editor-bar">
         {relPath && (
           <span
@@ -1011,6 +1042,53 @@ export function CenterEditor({
         <button className="btn btn-sm" onClick={onSave} disabled={!dirty || readOnly} title="保存 (Ctrl+S)">
           <Save size={12} /> {dirty ? '保存*' : '已存'}
         </button>
+
+        {onExportCurrent && relPath && (
+          <div className="menubar-group" ref={exportMenuRef}>
+            <button
+              className="btn btn-sm"
+              disabled={!content.trim()}
+              onClick={() => setShowExportMenu((v) => !v)}
+              title="将当前编辑区内容导出为 TXT、Markdown 或 Word (.docx)"
+            >
+              <Download size={12} /> 导出
+            </button>
+            {showExportMenu && (
+              <div className="menubar-dropdown right" style={{ minWidth: 192 }}>
+                <button
+                  className="menubar-item"
+                  onClick={() => {
+                    setShowExportMenu(false);
+                    onExportCurrent('txt');
+                  }}
+                >
+                  <span className="menubar-icon"><Download size={13} /></span>
+                  <span className="menubar-label">导出为纯文本 (.txt)</span>
+                </button>
+                <button
+                  className="menubar-item"
+                  onClick={() => {
+                    setShowExportMenu(false);
+                    onExportCurrent('md');
+                  }}
+                >
+                  <span className="menubar-icon"><Download size={13} /></span>
+                  <span className="menubar-label">导出为 Markdown (.md)</span>
+                </button>
+                <button
+                  className="menubar-item"
+                  onClick={() => {
+                    setShowExportMenu(false);
+                    onExportCurrent('docx');
+                  }}
+                >
+                  <span className="menubar-icon"><Download size={13} /></span>
+                  <span className="menubar-label">导出为 Word 文档 (.docx)</span>
+                </button>
+              </div>
+            )}
+          </div>
+        )}
 
         {!isDoc && !isFinal && relPath && onDirectFinalize && (
           <button

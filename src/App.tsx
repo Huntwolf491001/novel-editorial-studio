@@ -416,7 +416,13 @@ export default function App() {
       onHostThemeChange: (t) => applyTheme(t),
       onFileChanged: (info) => {
         const cur = activeRelPathRef.current;
-        if (cur && info.filename.endsWith(cur) && !liveAiEditRef.current) setExternalUpdateNotice(cur);
+        const activeBookSlug = bootRef.current?.activeBook || '';
+        const hasPendingOnCur = Boolean(
+          cur && activeBookSlug && reviewSessionsRef.current[makeReviewKey(activeBookSlug, cur)]
+        );
+        if (cur && info.filename.endsWith(cur) && !liveAiEditRef.current && !hasPendingOnCur) {
+          setExternalUpdateNotice(cur);
+        }
         if (info.filename.includes('/prompts/') || info.filename.includes('/outlines/')) {
           const bookSlug = bootRef.current?.activeBook;
           if (bookSlug) {
@@ -547,6 +553,20 @@ export default function App() {
           setBoot((prev) => (prev ? { ...prev, chapters: refreshed.chapters, files: refreshed.files } : prev));
         }
         const changedHunks = (info.initialDiff?.hunks || []).filter((h) => h.type !== 'equal');
+        if (info.book && bootRef.current?.activeBook && info.book !== bootRef.current.activeBook) {
+          if (info.initialDiff && changedHunks.length > 0) {
+            const base = info.beforeContent ?? info.content;
+            setFileReviewSession(info.book, info.relPath, {
+              chapterKey: info.chapterKey,
+              sourceLabel: `AI 审校修改（${info.relPath}）`,
+              savedRelPath: info.relPath,
+              originalContent: base,
+              summary: info.initialDiff.summary,
+              hunks: info.initialDiff.hunks,
+            });
+          }
+          return;
+        }
         if (info.initialDiff && changedHunks.length > 0) {
           const base = info.beforeContent ?? info.content;
           setContent(base);
@@ -577,24 +597,75 @@ export default function App() {
           setSavedContent(info.content);
         }
       },
-      onReviewRevisions: (info) => {
+      onReviewRevisions: async (info) => {
         setLiveAiEdit(null);
-        const changedCount = (info.diff.hunks || []).filter((h) => h.type !== 'equal').length;
+        const changedCount = (info.diff?.hunks || []).filter((h) => h.type !== 'equal').length;
+        if (changedCount === 0) {
+          showToast('AI 提示需修改，但未检测到正文差异，请查看右侧说明');
+          return;
+        }
         const revBook = info.book || bootRef.current?.activeBook || '';
-        setFileReviewSession(revBook, info.savedRelPath, {
+        const targetRelPath = info.savedRelPath || activeRelPathRef.current;
+        if (!revBook || !targetRelPath) return;
+        setFileReviewSession(revBook, targetRelPath, {
           chapterKey: info.chapterKey,
-          sourceLabel: info.sourceLabel || info.savedRelPath,
-          savedRelPath: info.savedRelPath,
+          sourceLabel: info.sourceLabel || targetRelPath,
+          savedRelPath: targetRelPath,
           originalContent: info.userContent,
           targetFinalFilename: info.targetFinalFilename || `${info.chapterKey}.md`,
           summary: info.diff.summary,
           hunks: info.diff.hunks,
         });
-        showToast(`AI 提出 ${changedCount} 处修改，已在编辑区高亮等待你逐处确认`);
+        const refreshed = await studio.refreshChapters(revBook).catch(() => null);
+        if (refreshed && revBook === bootRef.current?.activeBook) {
+          setBoot((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  chapters: refreshed.chapters,
+                  files: refreshed.files,
+                  volumeConfig: refreshed.volumeConfig || prev.volumeConfig,
+                }
+              : prev
+          );
+        }
+        if (revBook === bootRef.current?.activeBook) {
+          setActiveRelPath(targetRelPath);
+          if (info.chapterKey) setActiveChapterKey(info.chapterKey);
+          setIsFinal(targetRelPath.startsWith('finals/'));
+          setIsDoc(!targetRelPath.startsWith('drafts/') && !targetRelPath.startsWith('finals/'));
+          setExternalUpdateNotice(null);
+          if (typeof info.userContent === 'string') {
+            setContent(info.userContent);
+            setSavedContent(info.userContent);
+            setBaselineContent(info.userContent);
+          }
+          if (info.prescan) setPrescan(info.prescan);
+          showToast(`AI 提出 ${changedCount} 处修改，已切至 ${targetRelPath} 高亮等待确认`);
+        } else {
+          showToast(`后台书目提出 ${changedCount} 处修改，切回后可见「待确认」提示`);
+        }
       },
       onReviewPassed: async (info) => {
         setLiveAiEdit(null);
-        if (info.book && activeRelPathRef.current) clearFileReviewSession(info.book, activeRelPathRef.current);
+        if (info.book) {
+          if (info.sourceRelPath) clearFileReviewSession(info.book, info.sourceRelPath);
+          if (activeRelPathRef.current) clearFileReviewSession(info.book, activeRelPathRef.current);
+          if (info.chapterKey) {
+            setReviewSessions((prev) => {
+              const prefix = `${info.book}::`;
+              let changed = false;
+              const next = { ...prev };
+              for (const [k, v] of Object.entries(prev)) {
+                if (k.startsWith(prefix) && v.chapterKey === info.chapterKey) {
+                  delete next[k];
+                  changed = true;
+                }
+              }
+              return changed ? next : prev;
+            });
+          }
+        }
         setReadyToFinalize(null);
         setActiveRelPath(info.finalRelPath);
         setIsFinal(true);
@@ -611,7 +682,23 @@ export default function App() {
       },
       onReviewReadyToFinalize: (info) => {
         setLiveAiEdit(null);
-        if (info.book && info.savedRelPath) clearFileReviewSession(info.book, info.savedRelPath);
+        if (info.book) {
+          if (info.savedRelPath) clearFileReviewSession(info.book, info.savedRelPath);
+          if (info.chapterKey) {
+            setReviewSessions((prev) => {
+              const prefix = `${info.book}::`;
+              let changed = false;
+              const next = { ...prev };
+              for (const [k, v] of Object.entries(prev)) {
+                if (k.startsWith(prefix) && v.chapterKey === info.chapterKey) {
+                  delete next[k];
+                  changed = true;
+                }
+              }
+              return changed ? next : prev;
+            });
+          }
+        }
         setReadyToFinalize(info);
         showToast(`终审通过！请挑选或输入定稿章名入库 ${info.nextSeq}`);
       },
@@ -695,6 +782,7 @@ export default function App() {
         onConfirm: async () => {
           try {
             const res = await studio.deleteFile(boot.activeBook, entry.relPath);
+            clearFileReviewSession(boot.activeBook, entry.relPath);
             const refreshed = await studio.refreshChapters(boot.activeBook);
             setBoot((prev) =>
               prev
@@ -735,8 +823,10 @@ export default function App() {
     const anyModalOpen = Boolean(
       showSettings ||
         showNewBook ||
+        showBookPacks ||
         showKbModal ||
         showVolumeModal ||
+        bookPlanner ||
         showImportModal ||
         showAudit ||
         showSnapshots ||
@@ -747,6 +837,7 @@ export default function App() {
         biblePatchModal ||
         promptModal ||
         transferModal ||
+        handoffModal ||
         overwritePrompt
     );
     const onKey = (e: KeyboardEvent) => {
@@ -816,8 +907,10 @@ export default function App() {
   }, [
     showSettings,
     showNewBook,
+    showBookPacks,
     showKbModal,
     showVolumeModal,
+    bookPlanner,
     showImportModal,
     showAudit,
     showSnapshots,
@@ -828,6 +921,7 @@ export default function App() {
     biblePatchModal,
     promptModal,
     transferModal,
+    handoffModal,
     overwritePrompt,
     activeRelPath,
     activeChapterKey,
@@ -1036,6 +1130,11 @@ export default function App() {
       );
       setRefSplitRelPath(null);
       setPostFinalizeBanner(null);
+      setPreviousFile(null);
+      setReadyToFinalize(null);
+      setLiveAiEdit(null);
+      setExternalUpdateNotice(null);
+      setAutosaveDraft(null);
       const first = res.chapters[0]?.defaultFile;
       if (first) await openFile(slug, first.relPath, res.chapters[0]?.chapterKey, true);
       else {
@@ -1254,11 +1353,15 @@ export default function App() {
     if (!boot?.activeBook || !content.trim()) return;
     showToast('已提交反重力终审；确认无误后将给出章名建议再入库 Final');
     try {
+      const existingFinalName = isFinal
+        ? activeRelPath.split('/').pop()
+        : activeChapterBanner?.versions?.find((v) => v.group === 'final' || v.relPath.startsWith('finals/'))?.name;
       await studio.submitUserReview({
         book: boot.activeBook,
         chapterKey: activeChapterKey,
         content,
         prevRelPath: activeRelPath,
+        targetFinalFilename: existingFinalName || undefined,
         guardrailsChecked,
         baselineContent,
         deferFinalize: true,
@@ -1382,7 +1485,7 @@ export default function App() {
 
     if (mode === 'edit' || mode === 'accept_all_edit') {
       const saveTarget = reviewSession.savedRelPath || activeRelPath;
-      if (saveTarget && !isFinal && !isDoc) {
+      if (saveTarget && (saveTarget.startsWith('drafts/') || saveTarget.startsWith('finals/'))) {
         try {
           await studio.saveFile(boot.activeBook, saveTarget, merged, {
             normalize: false,
@@ -1507,6 +1610,45 @@ export default function App() {
 
   const activeChapterBanner = boot.chapters.find((c) => c.chapterKey === activeChapterKey || c.versions.some((v) => v.relPath === activeRelPath));
   const currentVersions: BookFileEntry[] = activeChapterBanner?.versions || [...boot.files.finals, ...boot.files.drafts];
+  const otherPendingVersion =
+    !reviewSession && boot.activeBook && activeChapterBanner
+      ? activeChapterBanner.versions.find(
+          (v) => pendingReviewRelPaths.has(v.relPath) && v.relPath !== activeRelPath
+        ) || null
+      : null;
+  const otherPendingReview = (() => {
+    if (!otherPendingVersion || !boot.activeBook) return null;
+    const sess = reviewSessions[makeReviewKey(boot.activeBook, otherPendingVersion.relPath)];
+    if (!sess) return null;
+    const count = (sess.hunks || []).filter((h) => h.type !== 'equal').length;
+    if (count === 0) return null;
+    return { relPath: otherPendingVersion.relPath, name: otherPendingVersion.name, count };
+  })();
+
+  const handleExportCurrent = async (format: 'txt' | 'md' | 'docx') => {
+    if (!content.trim()) {
+      showToast('当前编辑区为空，无法导出');
+      return;
+    }
+    const baseName =
+      activeChapterBanner && !isDoc && activeAssetKind !== 'outline' && activeAssetKind !== 'prompt'
+        ? activeChapterBanner.title || activeRelPath.split('/').pop()?.replace(/\.(md|txt)$/i, '') || 'chapter'
+        : activeRelPath.split('/').pop()?.replace(/\.(md|txt)$/i, '') || 'export';
+    const isMdDoc = isDoc || activeAssetKind === 'outline' || activeAssetKind === 'prompt';
+    try {
+      const res = await studio.exportEditorContent({
+        content,
+        format,
+        filenameBase: baseName,
+        title: isMdDoc ? '' : baseName,
+        isMarkdown: isMdDoc,
+      });
+      if (res.canceled) return;
+      showToast(res.filePath ? `已导出至 ${res.filePath}` : `已开始下载 ${res.filename}`);
+    } catch (err) {
+      showToast(`导出失败：${(err as Error).message}`);
+    }
+  };
   const activeChapterLabel = activeRelPath
     ? isDoc
       ? activeRelPath
@@ -1742,6 +1884,13 @@ export default function App() {
             }}
             onChange={setContent}
             onSave={handleSave}
+            onExportCurrent={handleExportCurrent}
+            otherPendingReview={otherPendingReview}
+            onJumpToPendingReview={
+              otherPendingReview
+                ? () => openFile(boot.activeBook, otherPendingReview.relPath, activeChapterBanner?.chapterKey, false)
+                : undefined
+            }
             onNormalize={handleNormalize}
             onCopyCodeblock={handleCopyCodeblock}
             onCompleteReview={handleCompleteReview}

@@ -353,6 +353,32 @@ function registerIpc() {
     return false;
   });
 
+  ipcMain.handle('studio:save-export-file', async (_evt, opts) => {
+    try {
+      const format = String(opts?.format || 'txt').toLowerCase();
+      const defaultFilename = String(opts?.defaultFilename || `export.${format}`);
+      const filters =
+        format === 'docx'
+          ? [{ name: 'Word 文档', extensions: ['docx'] }]
+          : format === 'md'
+          ? [{ name: 'Markdown 文档', extensions: ['md'] }]
+          : [{ name: '纯文本文件', extensions: ['txt'] }];
+      const res = await dialog.showSaveDialog(mainWindow, {
+        title: '导出编辑区文本',
+        defaultPath: path.join(app.getPath('desktop'), defaultFilename),
+        filters,
+      });
+      if (res.canceled || !res.filePath) {
+        return { ok: true, canceled: true };
+      }
+      const buf = Buffer.from(String(opts?.base64 || ''), 'base64');
+      fs.writeFileSync(res.filePath, buf);
+      return { ok: true, canceled: false, filePath: res.filePath };
+    } catch (err) {
+      return { ok: false, error: err?.message || String(err) };
+    }
+  });
+
   ipcMain.handle('studio:open-agy-login', () => {
     const exe = findAgyExe();
     try {

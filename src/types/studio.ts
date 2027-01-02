@@ -737,6 +737,11 @@ declare global {
       writeClipboard: (text: string) => Promise<boolean>;
       openExternal: (url: string) => Promise<boolean>;
       revealInFolder: (filePath: string) => Promise<boolean>;
+      saveExportFile?: (opts: {
+        defaultFilename: string;
+        base64: string;
+        format: 'txt' | 'md' | 'docx';
+      }) => Promise<{ ok: boolean; canceled?: boolean; filePath?: string; error?: string }>;
       openAgyLogin: () => Promise<{ ok: boolean; error?: string }>;
       openGeminiWindow?: (opts?: { url?: string; book?: string }) => Promise<{ ok: boolean; reused?: boolean }>;
       applyGeminiProxy?: (opts: { mode: 'system' | 'custom'; proxyUrl: string }) => Promise<{ ok: boolean; error?: string }>;

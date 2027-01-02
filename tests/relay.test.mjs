@@ -393,3 +393,88 @@ test('relay Flow A (prompt -> Gemini -> prescan -> audit) and Flow B (NEEDS_FIX 
     fs.rmSync(tmpDesktop, { recursive: true, force: true });
   }
 });
+
+test('sendDirectChat PATCH edits do not crash and emit review-revisions with auto-snapshots', async () => {
+  const tmpRepo = fs.mkdtempSync(path.join(os.tmpdir(), 'novel-relay-direct-'));
+  try {
+    for (const sub of ['config', 'scripts', 'templates']) {
+      fs.cpSync(path.join(DEFAULT_REPO_PATH, sub), path.join(tmpRepo, sub), { recursive: true });
+    }
+    fs.mkdirSync(path.join(tmpRepo, 'books'), { recursive: true });
+    await initBook({
+      repoPath: tmpRepo,
+      slug: 'direct_book',
+      title: '对话改稿测试',
+      packs: ['urban_realistic'],
+      writerModel: 'Gemini',
+      platform: '番茄小说',
+    });
+    saveState({
+      version: 3,
+      repoPath: tmpRepo,
+      desktopExportDir: os.tmpdir(),
+      activeBook: 'direct_book',
+      editorEngine: 'antigravity',
+      directFileEdit: true,
+      geminiMode: 'web',
+      autoRelay: true,
+      agyPath: '',
+      agyModel: 'gemini-4-neon-high',
+      chapterLinks: {},
+      chapterMeta: {},
+      geminiSessions: {},
+      sidebarPrefs: { showReferences: true, refs: { story_bible: true, character_voices: true, style_anchors: true, expression_log: true, book_config: true } },
+    });
+
+    const events = [];
+    const relay = createRelayOrchestrator({
+      broadcast: (event, payload) => events.push({ event, payload }),
+      agyRunner: async () => ({
+        text: '<PATCH p="2" cat="去AI" reason="更贴合口语">旧画框上的霉斑已经清干净了。</PATCH>',
+        sessionId: 'ag_direct_1',
+      }),
+    });
+
+    const msg = await relay.sendDirectChat({
+      book: 'direct_book',
+      target: 'antigravity',
+      message: '帮我改得口语一点',
+      editorContext: {
+        enabled: true,
+        relPath: 'drafts/ch01_raw.md',
+        chapterKey: 'ch01',
+        isFinal: false,
+        isDoc: false,
+        dirty: false,
+        content: '他放下工具。\n\n旧画框已经擦得干干净净。',
+        baselineContent: '他放下工具。\n\n旧画框已经擦得干干净净。',
+      },
+    });
+    assert.equal(msg.meta.proposedEditCount, 1);
+    const revEvent = events.find((e) => e.event === 'review-revisions');
+    assert.ok(revEvent, 'expected review-revisions event');
+    assert.equal(revEvent.payload.diff.summary.modified, 1);
+
+    // Also verify geminiMode: 'web' + cleanChat: false ignores <CLEAN_CHAT>true</CLEAN_CHAT>
+    const webEvents = [];
+    const webRelay = createRelayOrchestrator({
+      broadcast: (event, payload) => webEvents.push({ event, payload }),
+      agyRunner: async () => ({
+        text: '<WRITER_PROMPT>继续写当前章节下一场。</WRITER_PROMPT><CLEAN_CHAT>true</CLEAN_CHAT>',
+        sessionId: 'ag_web_1',
+      }),
+    });
+    await webRelay.startDraftRelay({
+      book: 'direct_book',
+      chapterKey: 'ch01',
+      userRequest: '重写这一段',
+      cleanChat: false,
+      templateMode: 'C',
+    });
+    const fillEvt = webEvents.find((e) => e.event === 'gemini-web-fill');
+    assert.ok(fillEvt, 'expected gemini-web-fill event');
+    assert.equal(fillEvt.payload.cleanChat, false, 'user cleanChat: false must not be overridden');
+  } finally {
+    fs.rmSync(tmpRepo, { recursive: true, force: true });
+  }
+});

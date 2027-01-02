@@ -553,8 +553,13 @@ export const RightAiDock = forwardRef<RightAiDockHandle, RightAiDockProps>(funct
     },
   }));
 
+  const preferredWebModelRef = useRef(geminiWebPreferredModel);
+  useEffect(() => {
+    preferredWebModelRef.current = geminiWebPreferredModel;
+  }, [geminiWebPreferredModel]);
+
   const ensurePreferredWebModel = async (targetRef: React.MutableRefObject<any>) => {
-    const preferred = String(geminiWebPreferredModel || '').trim();
+    const preferred = String(preferredWebModelRef.current || '').trim();
     if (!preferred || !targetRef.current?.executeJavaScript) return;
     try {
       await targetRef.current.executeJavaScript(buildEnsurePreferredModelScript(preferred));

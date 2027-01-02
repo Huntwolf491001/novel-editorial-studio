@@ -467,9 +467,10 @@ export function LeftChapterSidebar({
                     ) : (
                       vol.chapters.map((ch) => {
                         const isOpen = Boolean(expandedChs[ch.id]);
-                        const hasPendingReview = Boolean(
-                          pendingReviewRelPaths && ch.versions.some((v) => pendingReviewRelPaths.has(v.relPath))
-                        );
+                        const pendingReviewFile = pendingReviewRelPaths
+                          ? ch.versions.find((v) => pendingReviewRelPaths.has(v.relPath)) || null
+                          : null;
+                        const hasPendingReview = Boolean(pendingReviewFile);
                         const isRowActive =
                           ch.versions.some((v) => v.relPath === activeRelPath) ||
                           ch.outline?.relPath === activeRelPath ||
@@ -479,9 +480,13 @@ export function LeftChapterSidebar({
                           <div key={ch.id} className={`chapter-tree-item ${isRowActive ? 'active' : ''}`}>
                             <div
                               className="chapter-row"
-                              onClick={() => onSelectFile(ch.defaultFile, ch.chapterKey)}
+                              onClick={() => onSelectFile(pendingReviewFile || ch.defaultFile, ch.chapterKey)}
                               onContextMenu={(e) => openChapterCtx(ch, e)}
-                              title={`点击打开：${ch.defaultFile.name}（展开可看定稿/草稿/细纲/Prompt；右键更多操作）`}
+                              title={
+                                pendingReviewFile
+                                  ? `点击直接查看待确认修改：${pendingReviewFile.name}（展开可看定稿/草稿/细纲/Prompt；右键更多操作）`
+                                  : `点击打开：${ch.defaultFile.name}（展开可看定稿/草稿/细纲/Prompt；右键更多操作）`
+                              }
                             >
                               <button
                                 className="chapter-chevron"
@@ -495,7 +500,12 @@ export function LeftChapterSidebar({
                                 {hasPendingReview && (
                                   <span
                                     className="asset-pill pending-review"
-                                    title="该章有未处理的 AI 修改，点击即可继续逐条确认（切换章节不会丢失）"
+                                    style={{ cursor: 'pointer' }}
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      if (pendingReviewFile) onSelectFile(pendingReviewFile, ch.chapterKey);
+                                    }}
+                                    title={`点击直接打开「${pendingReviewFile!.name}」逐条确认 AI 修改`}
                                   >
                                     待确认
                                   </span>
@@ -527,6 +537,9 @@ export function LeftChapterSidebar({
                                     >
                                       <FileCheck2 size={11.5} color="var(--ok)" style={{ flexShrink: 0 }} />
                                       <span className="asset-label">定稿 · {ch.final.name}</span>
+                                      {pendingReviewRelPaths?.has(ch.final.relPath) && (
+                                        <span className="asset-pill pending-review" style={{ marginLeft: 4 }}>待确认</span>
+                                      )}
                                       <span className="asset-meta">
                                         {ch.final.cjkChars ? `${(ch.final.cjkChars / 1000).toFixed(1)}k` : ''}
                                       </span>
@@ -561,6 +574,9 @@ export function LeftChapterSidebar({
                                     >
                                       <FileEdit size={11.5} color="var(--warn)" style={{ flexShrink: 0 }} />
                                       <span className="asset-label">{v.name}</span>
+                                      {pendingReviewRelPaths?.has(v.relPath) && (
+                                        <span className="asset-pill pending-review" style={{ marginLeft: 4 }}>待确认</span>
+                                      )}
                                       <span className="asset-meta">
                                         {v.cjkChars ? `${(v.cjkChars / 1000).toFixed(1)}k` : ''}
                                       </span>

@@ -8,6 +8,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   writeClipboard: (text) => ipcRenderer.invoke('studio:write-clipboard', text),
   openExternal: (url) => ipcRenderer.invoke('studio:open-external', url),
   revealInFolder: (filePath) => ipcRenderer.invoke('studio:reveal-in-folder', filePath),
+  saveExportFile: (opts) => ipcRenderer.invoke('studio:save-export-file', opts),
   openAgyLogin: () => ipcRenderer.invoke('studio:open-agy-login'),
   openGeminiWindow: (opts) => ipcRenderer.invoke('studio:open-gemini-window', opts),
   applyGeminiProxy: (opts) => ipcRenderer.invoke('studio:gemini-apply-proxy', opts),
