@@ -57,3 +57,24 @@ test('deriveChapterKey normalizes chapter naming variants and computeNextChapter
   assert.equal(formatDraftVersionLabel('ch01_raw.md'), '初稿 (raw)');
   assert.equal(formatDraftVersionLabel('ch01_v3.md'), '第 3 稿 (v3)');
 });
+
+test('buildChapterTree includes outline-only planned chapters while computeNextChapterKey ignores them', () => {
+  const files = {
+    finals: [],
+    drafts: [],
+    outlines: [
+      { name: 'ch01.md', relPath: 'outlines/ch01.md', group: 'outline', chapterKey: 'ch01', cjkChars: 180, bytes: 300, mtimeMs: 1000 },
+      { name: 'ch02.md', relPath: 'outlines/ch02.md', group: 'outline', chapterKey: 'ch02', cjkChars: 200, bytes: 320, mtimeMs: 1001 },
+    ],
+  };
+  const tree = buildChapterTree(files, {});
+  assert.equal(tree.length, 2);
+  assert.equal(tree[0].status, 'planned');
+  assert.equal(tree[0].chapterKey, 'ch01');
+  assert.equal(tree[1].status, 'planned');
+  assert.equal(tree[1].chapterKey, 'ch02');
+
+  const next = computeNextChapterKey(files);
+  assert.equal(next.num, 1);
+  assert.equal(next.chapterKey, 'ch01');
+});

@@ -376,7 +376,20 @@ export function splitAndSaveBookFile({ repoPath, slug, sourceRelPath, parts = []
   return { ok: true, group, created, deletedSource, sourceBackupContent };
 }
 
-export async function initBook({ repoPath, slug, title, packs = [], stylePack = '', knowledgeBases = [], writerModel = 'Gemini Neon high (Gemini App)', platform = '番茄小说', force = false }) {
+export async function initBook({
+  repoPath,
+  slug,
+  title,
+  packs = [],
+  stylePack = '',
+  knowledgeBases = [],
+  writerModel = 'Gemini Neon high (Gemini App)',
+  platform = '番茄小说',
+  force = false,
+  premise = '',
+  mustHaveScenes = [],
+  skipPremiseWrite = false,
+}) {
   assertValidSlug(slug);
   const python = resolvePythonExe();
   const scriptPath = path.join(repoPath, 'scripts', 'init_book.py');
@@ -408,6 +421,32 @@ export async function initBook({ repoPath, slug, title, packs = [], stylePack = 
       setBookMountedKbs(repoPath, slug, knowledgeBases);
     } catch {
       // ignore invalid KB slugs during init
+    }
+  }
+  const cleanPremise = String(premise || '').trim();
+  const cleanScenes = (Array.isArray(mustHaveScenes) ? mustHaveScenes : [])
+    .map((x) => {
+      if (typeof x === 'string') return { placement: '自由安排', detail: x.trim() };
+      return { placement: String(x?.placement || '自由安排').trim() || '自由安排', detail: String(x?.detail || '').trim() };
+    })
+    .filter((x) => x.detail.length > 0);
+  if (!skipPremiseWrite && (cleanPremise || cleanScenes.length > 0)) {
+    try {
+      const biblePath = path.join(resolveBookDir(repoPath, slug), 'story_bible.md');
+      if (fs.existsSync(biblePath)) {
+        const existing = fs.readFileSync(biblePath, 'utf-8').replace(/^\uFEFF/, '');
+        const lines = ['', '---', '', '## 初始脑洞与核心「饺子醋」'];
+        if (cleanPremise) lines.push(`- **核心脑洞**：${cleanPremise}`);
+        if (cleanScenes.length > 0) {
+          lines.push('', '### 必写名场面（饺子醋）');
+          for (const s of cleanScenes) lines.push(`- [${s.placement}] ${s.detail}`);
+        }
+        const tmp = `${biblePath}.studio.tmp`;
+        fs.writeFileSync(tmp, existing.trimEnd() + '\n' + lines.join('\n') + '\n', 'utf-8');
+        fs.renameSync(tmp, biblePath);
+      }
+    } catch {
+      // non-fatal
     }
   }
   return { slug, stdout: stdout.trim(), stderr: stderr.trim() };

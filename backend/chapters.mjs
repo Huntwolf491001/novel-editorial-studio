@@ -106,7 +106,30 @@ export function buildChapterTree(files, chapterLinksForBook = {}) {
     });
   }
 
-  // Sort: drafts at top? Better: descending numeric order within finals, active drafts clearly shown at top.
+  // Include outline-only chapters as planned (待写) items so co-created chapter skeletons appear in the sidebar
+  const coveredKeys = new Set();
+  for (const k of finalByChapterKey.keys()) coveredKeys.add(String(k).toLowerCase());
+  for (const k of unmatchedDraftGroups.keys()) coveredKeys.add(String(k).toLowerCase());
+  for (const k of Object.keys(chapterLinksForBook || {})) coveredKeys.add(String(k).toLowerCase());
+
+  const outlines = Array.isArray(files?.outlines) ? files.outlines : [];
+  for (const o of outlines) {
+    const key = String(o.chapterKey || deriveChapterKey(o.name)).toLowerCase();
+    if (!key || coveredKeys.has(key)) continue;
+    coveredKeys.add(key);
+    banners.push({
+      id: `planned:${key}`,
+      chapterKey: key,
+      title: formatChapterTitle(o.name, key),
+      status: 'planned',
+      sortOrder: extractNumericOrder(key),
+      defaultFile: o,
+      versions: [],
+      versionCount: 0,
+    });
+  }
+
+  // Sort: drafts at top, finals descending, planned ascending by chapter number
   const draftBanners = banners
     .filter((b) => b.status === 'draft')
     .sort((a, b) => (b.defaultFile?.mtimeMs || 0) - (a.defaultFile?.mtimeMs || 0));
@@ -116,8 +139,14 @@ export function buildChapterTree(files, chapterLinksForBook = {}) {
       if (a.sortOrder !== b.sortOrder) return b.sortOrder - a.sortOrder;
       return String(b.title).localeCompare(String(a.title), 'zh-CN', { numeric: true });
     });
+  const plannedBanners = banners
+    .filter((b) => b.status === 'planned')
+    .sort((a, b) => {
+      if (a.sortOrder !== b.sortOrder) return a.sortOrder - b.sortOrder;
+      return String(a.title).localeCompare(String(b.title), 'zh-CN', { numeric: true });
+    });
 
-  return [...draftBanners, ...finalBanners];
+  return [...draftBanners, ...finalBanners, ...plannedBanners];
 }
 
 export function computeNextChapterKey(files) {

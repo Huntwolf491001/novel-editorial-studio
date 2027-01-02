@@ -977,33 +977,111 @@ export default function App() {
     }
   };
 
-  const handleNewChapter = (targetVolumeId?: string | null) => {
-    const suggested = `ch${String((boot?.chapters.length || 0) + 1).padStart(2, '0')}`;
+  const handleNewChapter = (targetVolumeId?: string | null, explicitKey?: string) => {
+    const computeNextNum = () => {
+      let maxNum = 0;
+      for (const ch of boot?.chapters || []) {
+        if (ch.status === 'planned') continue;
+        const m = String(ch.chapterKey || '').match(/^ch(\d{1,4})/i);
+        if (m) maxNum = Math.max(maxNum, Number(m[1]));
+      }
+      return maxNum + 1;
+    };
+
+    const createDraftAndAssignVolume = async (rawKey: string) => {
+      const key = rawKey.replace(/[^a-zA-Z0-9_-]/g, '_');
+      const lowerKey = key.toLowerCase();
+      const numMatch = key.match(/(\d{1,5})/);
+      const chNum = numMatch ? Number(numMatch[1]) : null;
+      const draftRel = `drafts/${key}_raw.md`;
+
+      if (boot?.activeBook) {
+        const curVols = boot.volumeConfig?.volumes || [];
+        let chosenVolId = targetVolumeId || '';
+        let nextVols = curVols.map((v) => ({ ...v, chapterKeys: [...v.chapterKeys] }));
+
+        if (nextVols.length === 0) {
+          chosenVolId = 'vol_1';
+          nextVols = [{ id: 'vol_1', title: '第一卷', rangeStart: 1, rangeEnd: null, chapterKeys: [] }];
+        } else if (!chosenVolId) {
+          if (chNum !== null) {
+            const byRange = nextVols.find(
+              (v) =>
+                (v.rangeStart !== null || v.rangeEnd !== null) &&
+                (v.rangeStart === null || chNum >= v.rangeStart) &&
+                (v.rangeEnd === null || chNum <= v.rangeEnd)
+            );
+            chosenVolId = byRange ? byRange.id : nextVols[0].id;
+          } else {
+            chosenVolId = nextVols[0].id;
+          }
+        }
+
+        const targetVol = nextVols.find((v) => v.id === chosenVolId);
+        const coveredByRange =
+          targetVol &&
+          chNum !== null &&
+          (targetVol.rangeStart !== null || targetVol.rangeEnd !== null) &&
+          (targetVol.rangeStart === null || chNum >= targetVol.rangeStart) &&
+          (targetVol.rangeEnd === null || chNum <= targetVol.rangeEnd);
+
+        const volCreated = curVols.length === 0;
+        if (targetVol && (volCreated || (!coveredByRange && !targetVol.chapterKeys.includes(lowerKey)))) {
+          if (!coveredByRange && !targetVol.chapterKeys.includes(lowerKey)) {
+            targetVol.chapterKeys.push(lowerKey);
+          }
+          const resVol = await studio.saveVolumes(boot.activeBook, nextVols).catch(() => null);
+          if (resVol) setBoot((prev) => (prev ? { ...prev, volumeConfig: resVol.volumeConfig } : prev));
+        }
+
+        try {
+          await studio.saveFile(boot.activeBook, draftRel, '', { normalize: false });
+          const refreshed = await studio.refreshChapters(boot.activeBook).catch(() => null);
+          if (refreshed) {
+            setBoot((prev) => (prev ? { ...prev, chapters: refreshed.chapters, files: refreshed.files } : prev));
+          }
+        } catch {
+          // still open in editor even if initial save failed
+        }
+      }
+
+      setActiveChapterKey(key);
+      setActiveRelPath(draftRel);
+      setIsFinal(false);
+      setIsDoc(false);
+      setContent('');
+      setSavedContent('');
+      setBaselineContent('');
+      setReviewSession(null);
+      setPrescan(null);
+      showToast(`已创建新章 ${key}，请在右侧说出要求开始自动接力起草`);
+    };
+
+    if (explicitKey) {
+      void createDraftAndAssignVolume(explicitKey);
+      return;
+    }
+
+    const nextNum = computeNextNum();
+    const suggested = `ch${String(nextNum).padStart(2, '0')}`;
+    const curVols = boot?.volumeConfig?.volumes || [];
+    const matchedVol = targetVolumeId
+      ? curVols.find((v) => v.id === targetVolumeId)
+      : curVols.find(
+          (v) =>
+            (v.rangeStart !== null || v.rangeEnd !== null) &&
+            (v.rangeStart === null || nextNum >= v.rangeStart) &&
+            (v.rangeEnd === null || nextNum <= v.rangeEnd)
+        ) || curVols[0];
+    const volHint = matchedVol ? `（自动归入「${matchedVol.title}」）` : '（将自动创建「第一卷」）';
+
     setPromptModal({
       kind: 'input',
       title: targetVolumeId ? '在当前分卷新建章节' : '新建章节',
-      label: '输入新章节标识（如 ch07 或 202）',
+      label: `输入新章节标识（如 ch01、ch02 或 202）${volHint}`,
       initialValue: suggested,
       onConfirm: async (raw) => {
-        const key = raw.replace(/[^a-zA-Z0-9_-]/g, '_');
-        if (targetVolumeId && boot?.activeBook && boot.volumeConfig) {
-          const nextVols = boot.volumeConfig.volumes.map((v) =>
-            v.id === targetVolumeId && !v.chapterKeys.includes(key.toLowerCase())
-              ? { ...v, chapterKeys: [...v.chapterKeys, key.toLowerCase()] }
-              : v
-          );
-          const res = await studio.saveVolumes(boot.activeBook, nextVols).catch(() => null);
-          if (res) setBoot((prev) => (prev ? { ...prev, volumeConfig: res.volumeConfig } : prev));
-        }
-        setActiveChapterKey(key);
-        setActiveRelPath(`drafts/${key}_raw.md`);
-        setIsFinal(false);
-        setIsDoc(false);
-        setContent('');
-        setSavedContent('');
-        setReviewSession(null);
-        setPrescan(null);
-        showToast(`已切换到新章 ${key}，请在右侧说出要求开始自动接力起草`);
+        await createDraftAndAssignVolume(raw);
       },
     });
   };
@@ -1528,6 +1606,7 @@ export default function App() {
           onOpenVolumeManager={() => setShowVolumeModal(true)}
           onSaveVolumes={handleSaveVolumes}
           onNewChapter={handleNewChapter}
+          onStartDraftChapter={(chKey, volId) => handleNewChapter(volId, chKey)}
           onOpenSettings={() => setShowSettings(true)}
         />
 
@@ -2183,15 +2262,20 @@ export default function App() {
             await studio.initBook(payload);
             await refreshBootstrap(false);
             await handleSelectBook(payload.slug);
+            await openFile(payload.slug, 'story_bible.md', '', false);
             showToast(`已创建新书《${payload.title}》`);
           }}
-          onCocreateDone={async (res) => {
+          onCocreateDone={async (res, openTarget = 'bible') => {
             await refreshBootstrap(false);
             await handleSelectBook(res.slug);
-            const firstOutline = res.createdFiles.find((f) => f.startsWith('outlines/'));
-            if (firstOutline) {
-              await openFile(res.slug, firstOutline, firstOutline.replace(/^outlines\/|\.md$/g, ''), false);
+            if (openTarget === 'outline') {
+              const firstOutline = res.createdFiles.find((f) => f.startsWith('outlines/'));
+              if (firstOutline) {
+                await openFile(res.slug, firstOutline, firstOutline.replace(/^outlines\/|\.md$/g, ''), false);
+                return;
+              }
             }
+            await openFile(res.slug, 'story_bible.md', '', false);
           }}
         />
       )}

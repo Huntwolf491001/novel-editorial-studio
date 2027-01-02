@@ -63,6 +63,7 @@ interface LeftChapterSidebarProps {
   onOpenVolumeManager: () => void;
   onSaveVolumes: (volumes: VolumeDef[]) => Promise<void>;
   onNewChapter: (volumeId?: string | null) => void;
+  onStartDraftChapter?: (chapterKey: string, volumeId?: string | null) => void;
   onOpenSettings: () => void;
 }
 
@@ -98,6 +99,7 @@ export function LeftChapterSidebar({
   onOpenVolumeManager,
   onSaveVolumes,
   onNewChapter,
+  onStartDraftChapter,
   onOpenSettings,
 }: LeftChapterSidebarProps) {
   const [filter, setFilter] = useState<'all' | 'final' | 'draft'>('all');
@@ -214,6 +216,18 @@ export function LeftChapterSidebar({
       });
     }
 
+    if (ch.status === 'planned' && onStartDraftChapter) {
+      items.push({
+        key: 'start-draft',
+        label: '开始起草本章（建草稿）',
+        icon: <FilePlus2 size={12} color="var(--accent)" />,
+        onClick: () =>
+          onStartDraftChapter(
+            ch.chapterKey,
+            ch.volumeId !== UNASSIGNED_VOLUME_ID ? ch.volumeId : null
+          ),
+      });
+    }
     items.push({
       key: 'outline',
       label: ch.outline ? '打开本章细纲' : '创建本章细纲',
@@ -454,13 +468,16 @@ export function LeftChapterSidebar({
                               <span className="chapter-title">{ch.title}</span>
                               <div className="chapter-indicators">
                                 {ch.outline && (
-                                  <span className="asset-dot outline" title="已有本章细纲" />
+                                  <span className="asset-pill outline" title="已有本章细纲（点左侧箭头展开查看）">纲</span>
                                 )}
                                 {ch.prompt && (
-                                  <span className="asset-dot prompt" title="已有执笔 Prompt" />
+                                  <span className="asset-pill prompt" title="已有执笔 Prompt（点左侧箭头展开查看）">P</span>
                                 )}
-                                <span className={`badge ${ch.status === 'final' ? 'badge-ok' : 'badge-warn'}`} style={{ padding: '0 5px', fontSize: 9.5 }}>
-                                  {ch.status === 'final' ? '定稿' : '草稿'}
+                                <span
+                                  className={`badge ${ch.status === 'final' ? 'badge-ok' : ch.status === 'planned' ? 'badge-info' : 'badge-warn'}`}
+                                  style={{ padding: '0 5px', fontSize: 9.5 }}
+                                >
+                                  {ch.status === 'final' ? '定稿' : ch.status === 'planned' ? '待写' : '草稿'}
                                 </span>
                               </div>
                             </div>

@@ -1471,6 +1471,55 @@ button { cursor: pointer; }
 .asset-dot.outline { background: var(--info); }
 .asset-dot.prompt { background: var(--accent); }
 
+.asset-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 15px;
+  height: 15px;
+  padding: 0 3px;
+  border-radius: 4px;
+  font-size: 9.5px;
+  font-weight: 600;
+  line-height: 1;
+  user-select: none;
+}
+.asset-pill.outline {
+  background: var(--info-soft);
+  color: var(--info);
+}
+.asset-pill.prompt {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.cocreate-md-bubble .md-doc {
+  font-size: 12.5px;
+  line-height: 1.65;
+}
+.cocreate-md-bubble .md-doc h1,
+.cocreate-md-bubble .md-doc h2,
+.cocreate-md-bubble .md-doc h3 {
+  margin: 8px 0 4px;
+  font-size: 13.5px;
+}
+.cocreate-md-bubble .md-doc p,
+.cocreate-md-bubble .md-doc ul,
+.cocreate-md-bubble .md-doc ol {
+  margin: 4px 0;
+}
+
+.vinegar-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.vinegar-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
 .chapter-assets {
   margin: 0 4px 5px 15px;
   padding-left: 7px;

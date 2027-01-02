@@ -1286,6 +1286,7 @@ export function createStudioHttpServer({
             stylePack: String(body.stylePack || ''),
             knowledgeBases: Array.isArray(body.knowledgeBases) ? body.knowledgeBases : [],
             premise: String(body.premise || ''),
+            mustHaveScenes: Array.isArray(body.mustHaveScenes) ? body.mustHaveScenes : [],
             history: Array.isArray(body.history) ? body.history : [],
             userMessage: String(body.userMessage || ''),
           });
@@ -1312,6 +1313,8 @@ export function createStudioHttpServer({
             writerModel: String(body.writerModel || 'Gemini Neon high (Gemini App)'),
             platform: String(body.platform || '番茄小说'),
             premise: String(body.premise || ''),
+            mustHaveScenes: Array.isArray(body.mustHaveScenes) ? body.mustHaveScenes : [],
+            autoScaffoldChapters: body.autoScaffoldChapters !== false,
             conversation: Array.isArray(body.conversation) ? body.conversation : [],
             directBlueprint: body.directBlueprint || null,
           });

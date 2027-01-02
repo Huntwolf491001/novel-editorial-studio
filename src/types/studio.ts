@@ -40,6 +40,11 @@ export interface StylePackInfo {
   } | null;
 }
 
+export interface MustHaveSceneItem {
+  placement: string;
+  detail: string;
+}
+
 export interface CocreateFinalizeResult {
   ok: boolean;
   slug: string;
@@ -47,6 +52,8 @@ export interface CocreateFinalizeResult {
   createdFiles: string[];
   notebookPackPath: string;
   blueprintSummary: string;
+  volumeCount?: number;
+  plannedChapterCount?: number;
 }
 
 export interface BookFileEntry {
@@ -63,7 +70,7 @@ export interface ChapterBanner {
   id: string;
   chapterKey: string;
   title: string;
-  status: 'final' | 'draft';
+  status: 'final' | 'draft' | 'planned';
   sortOrder: number;
   defaultFile: BookFileEntry;
   versions: BookFileEntry[];

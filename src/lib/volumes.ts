@@ -48,7 +48,9 @@ export function buildVolumeTree(
     );
     const final = ch.versions.find((v) => v.group === 'final');
     const drafts = ch.versions.filter((v) => v.group !== 'final');
-    const outline = keys.map((k) => outlineMap.get(k)).find(Boolean);
+    const outline =
+      keys.map((k) => outlineMap.get(k)).find(Boolean) ||
+      (ch.status === 'planned' && ch.defaultFile?.group === 'outline' ? ch.defaultFile : undefined);
     const prompt = keys.map((k) => promptMap.get(k)).find(Boolean);
 
     let volumeId = UNASSIGNED_VOLUME_ID;
@@ -72,7 +74,7 @@ export function buildVolumeTree(
       drafts,
       outline,
       prompt,
-      cjkChars: ch.defaultFile?.cjkChars || 0,
+      cjkChars: ch.status === 'planned' ? 0 : ch.defaultFile?.cjkChars || 0,
       volumeId,
     };
   });

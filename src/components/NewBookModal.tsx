@@ -5,17 +5,23 @@ import {
   CheckCircle2,
   FolderOpen,
   Loader2,
+  Plus,
   Send,
   Sparkles,
+  Trash2,
   X,
 } from 'lucide-react';
 import type {
   CocreateFinalizeResult,
   KnowledgeBaseMeta,
+  MustHaveSceneItem,
   PackInfo,
   StylePackInfo,
 } from '../types/studio';
 import { studio } from '../lib/transport';
+import { MarkdownViewer } from './MarkdownViewer';
+
+const SCENE_PLACEMENTS = ['自由安排', '开篇前3章', '第一卷中段', '第一卷高潮', '后续卷伏笔'];
 
 interface NewBookModalProps {
   packs: PackInfo[];
@@ -30,8 +36,10 @@ interface NewBookModalProps {
     knowledgeBases?: string[];
     writerModel: string;
     platform: string;
+    premise?: string;
+    mustHaveScenes?: MustHaveSceneItem[];
   }) => Promise<void>;
-  onCocreateDone?: (result: CocreateFinalizeResult) => Promise<void>;
+  onCocreateDone?: (result: CocreateFinalizeResult, openTarget?: 'bible' | 'outline') => Promise<void>;
   onToast?: (msg: string) => void;
 }
 
@@ -61,6 +69,15 @@ export function NewBookModal({
   const [writerModel, setWriterModel] = useState('Gemini Neon high (Gemini App)');
   const [platform, setPlatform] = useState('番茄小说');
   const [premise, setPremise] = useState('');
+  const [mustHaveScenes, setMustHaveScenes] = useState<MustHaveSceneItem[]>([
+    { placement: '自由安排', detail: '' },
+  ]);
+  const [autoScaffoldChapters, setAutoScaffoldChapters] = useState(true);
+
+  const cleanMustHaveScenes = useMemo(
+    () => mustHaveScenes.map((x) => ({ placement: x.placement || '自由安排', detail: x.detail.trim() })).filter((x) => x.detail.length > 0),
+    [mustHaveScenes]
+  );
 
   // Step 2: Co-creation chat
   const [messages, setMessages] = useState<{ role: 'user' | 'assistant'; text: string }[]>([]);
@@ -143,6 +160,8 @@ export function NewBookModal({
         knowledgeBases: selectedKbs,
         writerModel,
         platform,
+        premise: premise.trim(),
+        mustHaveScenes: cleanMustHaveScenes,
       });
       onClose();
     } catch (err) {
@@ -176,6 +195,7 @@ export function NewBookModal({
         stylePack: selectedStyle,
         knowledgeBases: selectedKbs,
         premise: premise.trim() || clean,
+        mustHaveScenes: cleanMustHaveScenes,
         history: nextHistory,
         userMessage: clean,
       });
@@ -202,6 +222,8 @@ export function NewBookModal({
         writerModel,
         platform,
         premise: premise.trim(),
+        mustHaveScenes: cleanMustHaveScenes,
+        autoScaffoldChapters,
         conversation: messages,
       });
       setDoneResult(res);
@@ -378,11 +400,71 @@ export function NewBookModal({
                   onChange={(e) => setPremise(e.target.value)}
                 />
               </div>
+
+              <div>
+                <label className="field-label">核心「饺子醋」/ 必写名场面（可选）</label>
+                <div style={{ fontSize: 11, color: 'var(--text-muted)', marginBottom: 6 }}>
+                  填你最上头、最想写出来的具体名场面 / 反转 / 名台词（为了这碟醋才包这顿饺子），共创时 AI 会专门为它们铺路并排进大纲，不会漏掉。
+                </div>
+                <div className="vinegar-list">
+                  {mustHaveScenes.map((row, idx) => (
+                    <div key={idx} className="vinegar-row">
+                      <select
+                        className="selection-mini-select"
+                        value={row.placement}
+                        onChange={(e) =>
+                          setMustHaveScenes((prev) =>
+                            prev.map((it, i) => (i === idx ? { ...it, placement: e.target.value } : it))
+                          )
+                        }
+                      >
+                        {SCENE_PLACEMENTS.map((p) => (
+                          <option key={p} value={p}>{p}</option>
+                        ))}
+                      </select>
+                      <input
+                        className="input"
+                        style={{ flex: 1, fontSize: 12, padding: '5px 8px' }}
+                        placeholder="如：停电夜里两人背靠背修一盏旧台灯，主角不小心漏出真身份……"
+                        value={row.detail}
+                        onChange={(e) =>
+                          setMustHaveScenes((prev) =>
+                            prev.map((it, i) => (i === idx ? { ...it, detail: e.target.value } : it))
+                          )
+                        }
+                      />
+                      {mustHaveScenes.length > 1 && (
+                        <button
+                          className="btn btn-ghost btn-sm"
+                          title="删除此条"
+                          onClick={() => setMustHaveScenes((prev) => prev.filter((_, i) => i !== idx))}
+                        >
+                          <Trash2 size={12} />
+                        </button>
+                      )}
+                    </div>
+                  ))}
+                  <div>
+                    <button
+                      className="btn btn-ghost btn-sm"
+                      onClick={() => setMustHaveScenes((prev) => [...prev, { placement: '自由安排', detail: '' }])}
+                    >
+                      <Plus size={12} /> 再加一碟醋
+                    </button>
+                  </div>
+                </div>
+              </div>
             </>
           )}
 
           {step === 2 && (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+              {cleanMustHaveScenes.length > 0 && (
+                <div className="card" style={{ padding: '7px 11px', fontSize: 11.5, background: 'var(--accent-soft)' }}>
+                  <strong>已带入 {cleanMustHaveScenes.length} 条「饺子醋」必写名场面</strong>：
+                  {cleanMustHaveScenes.map((s) => ` [${s.placement}] ${s.detail.slice(0, 26)}${s.detail.length > 26 ? '…' : ''}`).join('；')}
+                </div>
+              )}
               {selectedQuestions.length > 0 && (
                 <div className="card" style={{ padding: '8px 11px', fontSize: 11.5, background: 'var(--bg-subtle)' }}>
                   <div style={{ fontWeight: 600, marginBottom: 4 }}>已选外挂包建议敲定的设计问题：</div>
@@ -417,17 +499,23 @@ export function NewBookModal({
                       key={idx}
                       style={{
                         alignSelf: m.role === 'user' ? 'flex-end' : 'flex-start',
-                        maxWidth: '88%',
-                        padding: '8px 11px',
+                        maxWidth: m.role === 'user' ? '82%' : '94%',
+                        padding: '8px 12px',
                         borderRadius: 8,
                         fontSize: 12.5,
                         lineHeight: 1.6,
-                        whiteSpace: 'pre-wrap',
+                        whiteSpace: m.role === 'user' ? 'pre-wrap' : 'normal',
                         background: m.role === 'user' ? 'var(--accent-soft)' : 'var(--bg-subtle)',
                         border: '1px solid var(--border)',
                       }}
                     >
-                      {m.text}
+                      {m.role === 'assistant' ? (
+                        <div className="cocreate-md-bubble">
+                          <MarkdownViewer content={m.text} />
+                        </div>
+                      ) : (
+                        m.text
+                      )}
                     </div>
                   ))
                 )}
@@ -474,7 +562,12 @@ export function NewBookModal({
             <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
               <div className="alert-banner ok" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                 <CheckCircle2 size={16} />
-                <span>新书《{doneResult.title}》开书就绪！{doneResult.blueprintSummary}</span>
+                <span>
+                  新书《{doneResult.title}》开书就绪！{doneResult.blueprintSummary}
+                  {(doneResult.volumeCount || doneResult.plannedChapterCount)
+                    ? `（已建 ${doneResult.volumeCount || 1} 卷 / ${doneResult.plannedChapterCount || 0} 章细纲）`
+                    : ''}
+                </span>
               </div>
               <div className="card" style={{ padding: '10px 12px', fontSize: 12 }}>
                 <div style={{ fontWeight: 600, marginBottom: 6 }}>已自动生成文件：</div>
@@ -511,6 +604,15 @@ export function NewBookModal({
               <button className="btn" onClick={() => setStep(1)}>
                 <ArrowLeft size={13} /> 返回改配置
               </button>
+              <label className="apple-switch-label" style={{ marginRight: 'auto', marginLeft: 8, fontSize: 12 }}>
+                <input
+                  type="checkbox"
+                  className="apple-switch"
+                  checked={autoScaffoldChapters}
+                  onChange={(e) => setAutoScaffoldChapters(e.target.checked)}
+                />
+                <span>自动分卷并预建已定章节目录</span>
+              </label>
               <button className="btn btn-primary" disabled={submitting || chatting} onClick={handleMaterialize}>
                 <Sparkles size={13} /> 确认骨架，一键落盘整书
               </button>
@@ -522,14 +624,25 @@ export function NewBookModal({
               <button className="btn" onClick={() => studio.revealInFolder(doneResult.notebookPackPath)}>
                 <FolderOpen size={13} /> 显示 Gemini 笔记本源包
               </button>
+              {doneResult.createdFiles.some((f) => f.startsWith('outlines/')) && (
+                <button
+                  className="btn"
+                  onClick={async () => {
+                    await onCocreateDone?.(doneResult, 'outline');
+                    onClose();
+                  }}
+                >
+                  看第 1 章细纲
+                </button>
+              )}
               <button
                 className="btn btn-primary"
                 onClick={async () => {
-                  await onCocreateDone?.(doneResult);
+                  await onCocreateDone?.(doneResult, 'bible');
                   onClose();
                 }}
               >
-                进入新书并打开第 1 章细纲
+                进入新书并查看全书大纲
               </button>
             </>
           )}

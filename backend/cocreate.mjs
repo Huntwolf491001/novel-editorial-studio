@@ -72,6 +72,28 @@ function formatConversation(history = []) {
     .join('\n\n');
 }
 
+function formatMustHaveScenes(mustHaveScenes = []) {
+  const clean = (Array.isArray(mustHaveScenes) ? mustHaveScenes : [])
+    .map((item) => {
+      if (typeof item === 'string') return { placement: '自由安排', detail: item.trim() };
+      return {
+        placement: String(item?.placement || '自由安排').trim() || '自由安排',
+        detail: String(item?.detail || '').trim(),
+      };
+    })
+    .filter((x) => x.detail.length > 0);
+  if (clean.length === 0) return '';
+  return clean.map((s, i) => `${i + 1}. [${s.placement}] ${s.detail}`).join('\n');
+}
+
+function normalizeChapterKey(raw, fallbackIdx = 1) {
+  const cleaned = String(raw || '').replace(/[^a-zA-Z0-9_-]/g, '').trim();
+  if (!cleaned) return `ch${String(fallbackIdx).padStart(2, '0')}`;
+  const m = cleaned.match(/^ch(\d+)$/i);
+  if (m) return `ch${String(Number(m[1])).padStart(2, '0')}`;
+  return cleaned;
+}
+
 export async function runCocreateTurn({
   repoPath,
   agyRunner = runAgyPrompt,
@@ -83,12 +105,14 @@ export async function runCocreateTurn({
   stylePack = '',
   knowledgeBases = [],
   premise = '',
+  mustHaveScenes = [],
   history = [],
   userMessage = '',
 }) {
   const bundle = resolveBookPackBundle(repoPath, { packs, style_pack: stylePack });
   const kbSnippet = getSelectedKbSnippet(repoPath, knowledgeBases, 1800);
   const convText = formatConversation(history);
+  const scenesBlock = formatMustHaveScenes(mustHaveScenes);
 
   const questionsBlock =
     bundle.cocreateQuestions.length > 0
@@ -106,6 +130,9 @@ export async function runCocreateTurn({
     questionsBlock,
     kbSnippet ? `\n【已挂载全局知识库摘要】\n${kbSnippet}` : '',
     premise ? `\n【监制初始脑洞】\n${premise}` : '',
+    scenesBlock
+      ? `\n【监制钦点「饺子醋」（核心执念名场面与必写桥段——必须在大纲中专门安排落点与前置铺垫）】\n${scenesBlock}\n- 请务必把上述每一条「饺子醋」自然融进总纲与分卷规划中，明确交代它们分别落在第几卷/大约第几章、前文需要埋什么铺垫，不要漏掉任何一条。`
+      : '',
     convText ? `\n【此前共创讨论】\n${convText}` : '',
     userMessage ? `\n【监制本轮发言】\n${userMessage}` : '',
   ]
@@ -149,6 +176,8 @@ export async function materializeBookBlueprint({
   writerModel = 'Gemini Neon high (Gemini App)',
   platform = '番茄小说',
   premise = '',
+  mustHaveScenes = [],
+  autoScaffoldChapters = true,
   conversation = [],
   directBlueprint = null,
 }) {
@@ -162,10 +191,12 @@ export async function materializeBookBlueprint({
     knowledgeBases,
     writerModel,
     platform,
+    skipPremiseWrite: true,
   });
 
   const bookDir = resolveBookDir(repoPath, slug);
   const bundle = resolveBookPackBundle(repoPath, { packs, style_pack: stylePack });
+  const scenesBlock = formatMustHaveScenes(mustHaveScenes);
 
   // 2. Ask Antigravity to synthesize structured blueprint (unless passed directly by test/caller)
   let blueprint = directBlueprint;
@@ -176,7 +207,14 @@ export async function materializeBookBlueprint({
       '',
       bundle.writerGuidanceBlock ? `【三层配置约束】\n${bundle.writerGuidanceBlock}` : '',
       premise ? `【初始脑洞】\n${premise}` : '',
+      scenesBlock ? `【监制钦点「饺子醋」（必写名场面，必须在 mustHaveSchedule 中逐条落位到具体卷/章并写出铺垫）】\n${scenesBlock}` : '',
       convText ? `【共创对话记录】\n${convText}` : '',
+      '',
+      `【分卷与章节规划要求】`,
+      `- volumes 中每一卷都必须给出连续不重叠的 rangeStart 和 rangeEnd（例如第一卷 1~15，第二卷 16~30）。`,
+      autoScaffoldChapters
+        ? `- 若共创对话中已经明确了全书或各卷章节结构，请在 outlines 中尽可能完整输出已敲定的章节（最多 60 章，每章用 chapterKey 如 ch01、ch02… 并附 volumeId、title 和精简细纲 content）；若只敲定了开头，则至少输出 ch01–ch03。`
+        : `- outlines 仅需输出开篇 ch01–ch03 的细纲。`,
       '',
       `【JSON Schema 示例】`,
       `{
@@ -184,11 +222,12 @@ export async function materializeBookBlueprint({
   "tone": "核心情绪基调",
   "requiredNames": ["主角名", "核心配角名"],
   "requiredTerms": ["核心地名", "关键设定词"],
-  "volumes": [{"id": "vol_1", "title": "第一卷 · 卷名", "rangeStart": 1, "rangeEnd": 30}],
+  "mustHaveSchedule": [{"scene": "原名场面简述", "targetVolume": "第一卷", "targetChapter": "ch08", "setup": "前置铺垫与触发条件"}],
+  "volumes": [{"id": "vol_1", "title": "第一卷 · 卷名", "rangeStart": 1, "rangeEnd": 15}],
   "storyBibleExtra": "## 主线与核心冲突\\n...\\n\\n## 第一卷大纲\\n...",
   "characterVoicesExtra": "### 【主角名】（身份）\\n- 声纹：...\\n- 人设红线：...\\n- 信息边界：...",
   "outlines": [
-    {"chapterKey": "ch01", "title": "第 1 章", "content": "# ch01 细纲\\n- 视角：...\\n- 前300字抓手：...\\n- 核心冲突与代价：...\\n- 章尾钩子：..."}
+    {"chapterKey": "ch01", "volumeId": "vol_1", "title": "第 1 章", "content": "# ch01 细纲\\n- 视角：...\\n- 前300字抓手：...\\n- 核心冲突与代价：...\\n- 章尾钩子：..."}
   ],
   "initialMemory": {
     "currentTime": "开篇时间点",
@@ -235,9 +274,27 @@ export async function materializeBookBlueprint({
   }
 
   // 3b. Append co-created blueprint into story_bible.md & character_voices.md
-  if (blueprint.storyBibleExtra || blueprint.oneLinePitch || blueprint.tone) {
+  const scheduleItems = Array.isArray(blueprint.mustHaveSchedule) ? blueprint.mustHaveSchedule : [];
+  const rawScenes = (Array.isArray(mustHaveScenes) ? mustHaveScenes : [])
+    .map((x) => (typeof x === 'string' ? { placement: '自由安排', detail: x.trim() } : { placement: String(x?.placement || '自由安排').trim(), detail: String(x?.detail || '').trim() }))
+    .filter((x) => x.detail.length > 0);
+
+  if (blueprint.storyBibleExtra || blueprint.oneLinePitch || blueprint.tone || scheduleItems.length > 0 || rawScenes.length > 0) {
     const biblePath = path.join(bookDir, 'story_bible.md');
     const existing = fs.readFileSync(biblePath, 'utf-8').replace(/^\uFEFF/, '');
+    const vinegarLines = [];
+    if (scheduleItems.length > 0) {
+      vinegarLines.push('\n### 核心「饺子醋」名场面与落点排期');
+      for (const s of scheduleItems) {
+        const where = [s.targetVolume, s.targetChapter].filter(Boolean).join(' · ') || '待排期';
+        vinegarLines.push(`- **${where}**：${s.scene || ''}${s.setup ? `（前置铺垫：${s.setup}）` : ''}`);
+      }
+    } else if (rawScenes.length > 0) {
+      vinegarLines.push('\n### 核心「饺子醋」名场面与落点排期');
+      for (const s of rawScenes) {
+        vinegarLines.push(`- **[${s.placement || '自由安排'}]**：${s.detail}`);
+      }
+    }
     const addendum = [
       '',
       '---',
@@ -245,6 +302,7 @@ export async function materializeBookBlueprint({
       '## 开书共创定案（Co-Created Blueprint）',
       blueprint.oneLinePitch ? `- **一句话主线**：${blueprint.oneLinePitch}` : '',
       blueprint.tone ? `- **核心情绪基调**：${blueprint.tone}` : '',
+      ...vinegarLines,
       blueprint.storyBibleExtra ? `\n${String(blueprint.storyBibleExtra).trim()}` : '',
       '',
     ]
@@ -262,31 +320,64 @@ export async function materializeBookBlueprint({
     );
   }
 
-  // 3c. Save volumes.json
+  // 3c. Write initial chapter outlines (up to 60 when auto-scaffolding full planned structure)
+  const rawOutlines = Array.isArray(blueprint.outlines) ? blueprint.outlines : [];
+  const outlineCap = autoScaffoldChapters ? 60 : 3;
+  const writtenOutlines = [];
+  for (let i = 0; i < Math.min(rawOutlines.length, outlineCap); i++) {
+    const out = rawOutlines[i];
+    const key = normalizeChapterKey(out?.chapterKey, i + 1);
+    const rawBody = String(out?.content || '').trim();
+    const outTitle = String(out?.title || '').trim();
+    const body = rawBody || (outTitle ? `# ${outTitle}\n\n（待补本章细纲）` : '');
+    if (!key || !body) continue;
+    const finalBody = body.startsWith('#') ? body : (outTitle ? `# ${outTitle}\n\n${body}` : body);
+    const rel = `outlines/${key}.md`;
+    atomicWrite(path.join(bookDir, rel), finalBody + '\n');
+    createdFiles.push(rel);
+    const numMatch = key.match(/(\d{1,5})/);
+    writtenOutlines.push({
+      chapterKey: key,
+      volumeId: out?.volumeId ? String(out.volumeId).trim() : '',
+      num: numMatch ? Number(numMatch[1]) : null,
+    });
+  }
+
+  // 3d. Save volumes.json with contiguous ranges & optional explicit chapterKey mapping
   const volList = Array.isArray(blueprint.volumes) && blueprint.volumes.length > 0
     ? blueprint.volumes
     : [{ id: 'vol_1', title: '第一卷 · 起局', rangeStart: 1, rangeEnd: 30, chapterKeys: [] }];
-  saveVolumeConfig(repoPath, slug, {
-    volumes: volList.map((v, idx) => ({
-      id: String(v.id || `vol_${idx + 1}`),
+  let cursorStart = 1;
+  const normalizedVols = volList.map((v, idx) => {
+    const id = String(v.id || `vol_${idx + 1}`);
+    const chKeys = Array.isArray(v.chapterKeys) ? v.chapterKeys.map((k) => String(k || '').toLowerCase()).filter(Boolean) : [];
+    const assigned = writtenOutlines.filter((o) => o.volumeId && o.volumeId === id);
+    const assignedNums = assigned.map((o) => o.num).filter((n) => typeof n === 'number' && Number.isFinite(n));
+    let rangeStart = typeof v.rangeStart === 'number' ? v.rangeStart : null;
+    let rangeEnd = typeof v.rangeEnd === 'number' ? v.rangeEnd : null;
+    if (rangeStart === null && assignedNums.length > 0) {
+      rangeStart = Math.min(...assignedNums);
+      rangeEnd = Math.max(...assignedNums);
+    } else if (rangeStart === null) {
+      rangeStart = cursorStart;
+      rangeEnd = cursorStart + 19;
+    }
+    if (rangeEnd !== null && rangeEnd >= cursorStart) cursorStart = rangeEnd + 1;
+    for (const o of assigned) {
+      const k = o.chapterKey.toLowerCase();
+      const outside = o.num === null || (rangeStart !== null && o.num < rangeStart) || (rangeEnd !== null && o.num > rangeEnd);
+      if (outside && !chKeys.includes(k)) chKeys.push(k);
+    }
+    return {
+      id,
       title: String(v.title || `第 ${idx + 1} 卷`),
-      rangeStart: typeof v.rangeStart === 'number' ? v.rangeStart : null,
-      rangeEnd: typeof v.rangeEnd === 'number' ? v.rangeEnd : null,
-      chapterKeys: Array.isArray(v.chapterKeys) ? v.chapterKeys : [],
-    })),
+      rangeStart,
+      rangeEnd,
+      chapterKeys: chKeys,
+    };
   });
+  saveVolumeConfig(repoPath, slug, { volumes: normalizedVols });
   createdFiles.push('volumes.json');
-
-  // 3d. Write initial chapter outlines (outlines/ch01.md ..)
-  const firstOutlines = Array.isArray(blueprint.outlines) ? blueprint.outlines : [];
-  for (const out of firstOutlines.slice(0, 6)) {
-    const key = String(out?.chapterKey || '').replace(/[^a-zA-Z0-9_-]/g, '');
-    const body = String(out?.content || '').trim();
-    if (!key || !body) continue;
-    const rel = `outlines/${key}.md`;
-    atomicWrite(path.join(bookDir, rel), body + '\n');
-    createdFiles.push(rel);
-  }
 
   // 3e. Write initial memory/state.json
   if (blueprint.initialMemory && typeof blueprint.initialMemory === 'object') {
@@ -329,5 +420,7 @@ export async function materializeBookBlueprint({
     createdFiles,
     notebookPackPath: packExport.filePath,
     blueprintSummary: blueprint.oneLinePitch || `《${title}》共创完成`,
+    volumeCount: normalizedVols.length,
+    plannedChapterCount: writtenOutlines.length,
   };
 }

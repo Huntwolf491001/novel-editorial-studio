@@ -359,7 +359,17 @@ class StudioTransport {
     return this.callHttp('/api/chunks', { method: 'POST', body: JSON.stringify({ content, targetChars }) });
   }
 
-  async initBook(payload: { slug: string; title: string; packs: string[]; stylePack?: string; knowledgeBases?: string[]; writerModel: string; platform: string }) {
+  async initBook(payload: {
+    slug: string;
+    title: string;
+    packs: string[];
+    stylePack?: string;
+    knowledgeBases?: string[];
+    writerModel: string;
+    platform: string;
+    premise?: string;
+    mustHaveScenes?: import('../types/studio').MustHaveSceneItem[];
+  }) {
     if (IS_MCP) return this.callMcp('studio_init_book', payload);
     return this.callHttp('/api/books/init', { method: 'POST', body: JSON.stringify(payload) });
   }
@@ -370,6 +380,7 @@ class StudioTransport {
     stylePack?: string;
     knowledgeBases?: string[];
     premise?: string;
+    mustHaveScenes?: import('../types/studio').MustHaveSceneItem[];
     history?: { role: 'user' | 'assistant'; text: string }[];
     userMessage: string;
   }): Promise<{ ok: boolean; reply: string; cocreateQuestions: string[] }> {
@@ -385,6 +396,8 @@ class StudioTransport {
     writerModel: string;
     platform: string;
     premise?: string;
+    mustHaveScenes?: import('../types/studio').MustHaveSceneItem[];
+    autoScaffoldChapters?: boolean;
     conversation?: { role: 'user' | 'assistant'; text: string }[];
   }): Promise<CocreateFinalizeResult> {
     return this.callHttp<CocreateFinalizeResult>('/api/cocreate/finalize', {

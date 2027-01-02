@@ -48,12 +48,21 @@ test('3-tier packs, style micro-samples, strict audit separation, and 4-step co-
       packs: ['bl_dual_lead', 'tomato_webnovel'],
       stylePack: 'delicate_lyrical',
       premise: '双男主悬疑搭档',
+      mustHaveScenes: [{ placement: '第一卷高潮', detail: '停电夜两人背靠背修旧台灯时漏出真身份' }],
       userMessage: '先帮我梳理黄金三章',
     });
     assert.equal(turn.ok, true);
     assert.ok(capturedChatPrompt.includes('双男主关系张力'));
+    assert.ok(capturedChatPrompt.includes('饺子醋'));
+    assert.ok(capturedChatPrompt.includes('旧台灯'));
 
-    // Materialize full book blueprint
+    // Materialize full book blueprint with multi-volume scaffolding & mustHaveSchedule
+    const multiOutlines = Array.from({ length: 8 }, (_, idx) => ({
+      chapterKey: `ch${idx + 1}`,
+      volumeId: idx < 4 ? 'vol_1' : 'vol_2',
+      title: `第 ${idx + 1} 章`,
+      content: `# ch${String(idx + 1).padStart(2, '0')} 细纲\n- 本章核心冲突与钩子。`,
+    }));
     const mat = await materializeBookBlueprint({
       repoPath: tmpRepo,
       slug: 'cocreate_demo',
@@ -63,17 +72,23 @@ test('3-tier packs, style micro-samples, strict audit separation, and 4-step co-
       writerModel: 'Gemini',
       platform: '番茄小说',
       premise: '双男主悬疑搭档',
+      mustHaveScenes: [{ placement: '第一卷高潮', detail: '停电夜两人背靠背修旧台灯时漏出真身份' }],
+      autoScaffoldChapters: true,
       directBlueprint: {
         oneLinePitch: '旧物修复师与基层干警因一桩失窃案被迫搭档',
         tone: '克制拉扯、现实冷峻',
         requiredNames: ['阿林', '陆哥'],
         requiredTerms: ['旧钟楼'],
-        volumes: [{ id: 'vol_1', title: '第一卷 · 旧钟停摆', rangeStart: 1, rangeEnd: 30 }],
+        mustHaveSchedule: [
+          { scene: '停电夜修旧台灯漏真身份', targetVolume: '第一卷', targetChapter: 'ch04', setup: 'ch01先埋台灯暗纹' },
+        ],
+        volumes: [
+          { id: 'vol_1', title: '第一卷 · 旧钟停摆' },
+          { id: 'vol_2', title: '第二卷 · 雨夜追踪' },
+        ],
         storyBibleExtra: '## 主线\n追查旧钟楼失窃案。',
         characterVoicesExtra: '### 【阿林】（修复师）\n- 声纹：轻声克制，爱抓细节。',
-        outlines: [
-          { chapterKey: 'ch01', title: '第 1 章', content: '# ch01 细纲\n- 前300字抓手：停摆的座钟里藏着湿车票。' },
-        ],
+        outlines: multiOutlines,
         initialMemory: {
           currentTime: '雨夜八点',
           currentLocation: '旧物铺',
@@ -83,10 +98,17 @@ test('3-tier packs, style micro-samples, strict audit separation, and 4-step co-
       },
     });
     assert.equal(mat.ok, true);
+    assert.equal(mat.volumeCount, 2);
+    assert.equal(mat.plannedChapterCount, 8);
     assert.ok(mat.createdFiles.includes('volumes.json'));
     assert.ok(mat.createdFiles.includes('outlines/ch01.md'));
+    assert.ok(mat.createdFiles.includes('outlines/ch08.md'));
     assert.ok(mat.createdFiles.includes('memory/state.json'));
     assert.ok(fs.existsSync(mat.notebookPackPath));
+
+    const bibleText = fs.readFileSync(path.join(tmpRepo, 'books', 'cocreate_demo', 'story_bible.md'), 'utf-8');
+    assert.ok(bibleText.includes('饺子醋'));
+    assert.ok(bibleText.includes('ch01先埋台灯暗纹'));
 
     const mem = readBookMemory(tmpRepo, 'cocreate_demo');
     assert.equal(mem.currentLocation, '旧物铺');
