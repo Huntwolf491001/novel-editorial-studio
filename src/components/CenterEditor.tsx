@@ -195,6 +195,7 @@ export function CenterEditor({
   const [replaceText, setReplaceText] = useState('');
   const [caseSensitive, setCaseSensitive] = useState(false);
   const [matchIdx, setMatchIdx] = useState(0);
+  const [findJumpNonce, setFindJumpNonce] = useState(0);
 
   useEffect(() => {
     setUnlockedFinal(false);
@@ -248,6 +249,7 @@ export function CenterEditor({
     if (!matches.length) return;
     const wrapped = (idx + matches.length) % matches.length;
     setMatchIdx(wrapped);
+    setFindJumpNonce((n) => n + 1);
     const ta = textareaRef.current;
     if (ta && stealFocus) {
       const start = matches[wrapped];
@@ -269,9 +271,12 @@ export function CenterEditor({
       const targetTop = Math.max(0, activeMark.offsetTop - ta.clientHeight * 0.35);
       ta.scrollTop = targetTop;
       bd.scrollTop = targetTop;
+      if (relPath) {
+        scrollMemoryRef.current[relPath] = { scrollTop: targetTop, selectionStart: ta.selectionStart || 0 };
+      }
     });
     return () => window.cancelAnimationFrame(raf);
-  }, [showFind, findQuery, safeMatchIdx, matches.length]);
+  }, [showFind, findQuery, safeMatchIdx, matches.length, findJumpNonce]);
 
   const highlightedBackdrop = useMemo(() => {
     if (!showFind || !findQuery || matches.length === 0) return null;
@@ -301,6 +306,12 @@ export function CenterEditor({
     nodes.push('\n');
     return nodes;
   }, [showFind, findQuery, matches, content, safeMatchIdx]);
+
+  useLayoutEffect(() => {
+    if (backdropRef.current && textareaRef.current) {
+      backdropRef.current.scrollTop = textareaRef.current.scrollTop;
+    }
+  }, [highlightedBackdrop, content, editorFontSize, editorLineHeight, editorFont, wide]);
 
   const handleReplaceOne = () => {
     if (readOnly || !matches.length) return;
@@ -816,27 +827,6 @@ export function CenterEditor({
               {showReplace ? '隐藏替换' : '替换'}
             </button>
             <div style={{ flex: 1 }} />
-
-        {onGoBackFile && prevFileLabel && (
-          <button
-            className="btn btn-ghost btn-sm"
-            onClick={onGoBackFile}
-            title={`返回上一个文件：${prevFileLabel}`}
-          >
-            <ArrowLeft size={12} /> 返回
-          </button>
-        )}
-
-        {isMarkdownDoc && (
-          <div className="effort-pills">
-            <button className={`effort-pill ${viewMode === 'preview' ? 'active' : ''}`} onClick={() => setViewMode('preview')}>
-              阅读
-            </button>
-            <button className={`effort-pill ${viewMode === 'edit' ? 'active' : ''}`} onClick={() => setViewMode('edit')}>
-              编辑
-            </button>
-          </div>
-        )}
             <button className="btn btn-ghost btn-sm" onClick={() => setShowFind(false)}><X size={13} /></button>
           </div>
           {showReplace && (
