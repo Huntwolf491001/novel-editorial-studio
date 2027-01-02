@@ -110,6 +110,7 @@ export function createDefaultState() {
     geminiAgyModel: 'gemini-4-neon-high',
     geminiApiKey: '',
     geminiModel: 'gemini-2.5-pro',
+    geminiWebPreferredModel: '',
     webProxyMode: 'system', // system | custom
     webProxyUrl: 'http://127.0.0.1:7890',
     autoRelay: true,
@@ -169,6 +170,7 @@ function readRawState() {
       autoHandoffOnQuota: parsed.autoHandoffOnQuota !== false,
       quotaFallbackTarget: ['gemini_web', 'deepseek'].includes(parsed.quotaFallbackTarget) ? parsed.quotaFallbackTarget : def.quotaFallbackTarget,
       localPromptAssembly: Boolean(parsed.localPromptAssembly),
+      geminiWebPreferredModel: typeof parsed.geminiWebPreferredModel === 'string' ? parsed.geminiWebPreferredModel.trim() : '',
       confirmPromptBeforeSend: Boolean(parsed.confirmPromptBeforeSend),
       syncEditorContext: parsed.syncEditorContext !== false,
       defaultCleanChat: Boolean(parsed.defaultCleanChat),
@@ -527,6 +529,7 @@ export function sanitizeStateForPublic(state) {
     geminiMode: state.geminiMode || (state.geminiApiKey ? 'api' : 'agy_clean'),
     geminiAgyModel: state.geminiAgyModel || 'gemini-4-neon-high',
     geminiModel: state.geminiModel || 'gemini-2.5-pro',
+    geminiWebPreferredModel: state.geminiWebPreferredModel || '',
     webProxyMode: state.webProxyMode === 'custom' ? 'custom' : 'system',
     webProxyUrl: state.webProxyUrl || 'http://127.0.0.1:7890',
     hasGeminiApiKey: Boolean(state.geminiApiKey && state.geminiApiKey.trim().length > 0),

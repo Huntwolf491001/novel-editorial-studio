@@ -1382,7 +1382,9 @@ export function createRelayOrchestrator({
       maxChunks: templateMode === 'A2' ? 4 : 6,
     });
 
-    const forceClean = Boolean(cleanChat || templateMode === 'C' || templateMode === 'A');
+    const geminiMode = state.geminiMode || 'agy_clean';
+    const userExplicitClean = Boolean(cleanChat) || (geminiMode !== 'web' && (templateMode === 'C' || templateMode === 'A'));
+    const forceClean = geminiMode === 'web' ? Boolean(cleanChat) : userExplicitClean;
     const effectiveQuota = quotaMode || state.quotaMode || 'mode1';
 
     const abortController = new AbortController();
@@ -1467,7 +1469,9 @@ export function createRelayOrchestrator({
         '',
         `【严格输出格式】`,
         `把可直接投喂给执笔 Gemini 的完整正向 Prompt 放进 <WRITER_PROMPT>...</WRITER_PROMPT> 标签内。`,
-        `如需新开干净对话防 P6，请输出 <CLEAN_CHAT>true</CLEAN_CHAT>，否则输出 <CLEAN_CHAT>false</CLEAN_CHAT>。`,
+        userExplicitClean
+          ? `如需新开干净对话防 P6，请输出 <CLEAN_CHAT>true</CLEAN_CHAT>，否则输出 <CLEAN_CHAT>false</CLEAN_CHAT>。`
+          : `监制未要求新开对话，请输出 <CLEAN_CHAT>false</CLEAN_CHAT>（不要擅自切换新对话）。`,
       ]
         .filter(Boolean)
         .join('\n\n');
@@ -1539,7 +1543,9 @@ export function createRelayOrchestrator({
         }
 
         writerPrompt = extractPromptBlock(agRes.text);
-        shouldCleanGemini = forceClean || /true/i.test(extractTag(agRes.text, 'CLEAN_CHAT'));
+        const aiSuggestedClean = /true/i.test(extractTag(agRes.text, 'CLEAN_CHAT'));
+        // Never let Antigravity's <CLEAN_CHAT>true</CLEAN_CHAT> override the user's explicit setting in Gemini Web mode.
+        shouldCleanGemini = geminiMode === 'web' ? Boolean(cleanChat) : (userExplicitClean || aiSuggestedClean);
 
         appendChat(
           book,
@@ -1548,6 +1554,7 @@ export function createRelayOrchestrator({
             kind: 'writer_prompt',
             writerPrompt,
             cleanChat: shouldCleanGemini,
+            aiSuggestedClean,
             templateMode,
             forwardedToGemini: true,
           })

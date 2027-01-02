@@ -1951,6 +1951,7 @@ export default function App() {
           pendingEditorWebFill={pendingEditorWebFill}
           onClearPendingEditorWebFill={() => setPendingEditorWebFill(null)}
           geminiMode={boot.state.geminiMode || 'agy_clean'}
+          geminiWebPreferredModel={boot.state.geminiWebPreferredModel || ''}
           autoRelay={boot.state.autoRelay !== false}
           defaultCleanChat={Boolean(boot.state.defaultCleanChat)}
           quotaMode={boot.state.quotaMode || 'mode1'}

@@ -176,3 +176,95 @@ export function buildExtractFullTranscriptScript(): string {
     return out;
   })();`;
 }
+
+/**
+ * Clicks Gemini Web's SPA "New chat / 发起新对话" button instead of hard-reloading the page.
+ * Returns { ok: true, method: 'spa' } when clicked, or { ok: false } if not found.
+ */
+export function buildClickNewChatScript(): string {
+  return `(async () => {
+    const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+    const isVisible = (el) => {
+      if (!el) return false;
+      const r = el.getBoundingClientRect();
+      return r.width > 0 && r.height > 0;
+    };
+    const isNewChatBtn = (el) => {
+      const label = (el.getAttribute('aria-label') || '').toLowerCase();
+      const title = (el.getAttribute('title') || '').toLowerCase();
+      const text = (el.innerText || el.textContent || '').trim().toLowerCase();
+      const combined = label + ' ' + title + ' ' + text;
+      return (
+        /new chat|new conversation|发起新对话|新对话|新建对话|开启新对话/.test(combined) ||
+        el.getAttribute('data-test-id') === 'new-chat-button'
+      );
+    };
+    const candidates = Array.from(document.querySelectorAll('a, button, [role="button"]'));
+    const btn = candidates.find(el => isVisible(el) && isNewChatBtn(el));
+    if (btn) {
+      btn.click();
+      await sleep(320);
+      return { ok: true, method: 'spa' };
+    }
+    return { ok: false, reason: 'no_new_chat_button' };
+  })();`;
+}
+
+/**
+ * Attempts to keep Gemini Web on the user's preferred model / thinking tier
+ * (e.g. "Neon 高", "Pro", "思考") by checking the visible model selector dropdown.
+ */
+export function buildEnsurePreferredModelScript(preferredLabel: string): string {
+  const targetJson = JSON.stringify(String(preferredLabel || '').trim());
+  return `(async () => {
+    const target = ${targetJson};
+    if (!target) return { ok: true, skipped: true };
+    const norm = (s) => String(s || '').replace(/\\s+/g, '').toLowerCase();
+    const want = norm(target);
+    const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+    const isVisible = (el) => {
+      if (!el) return false;
+      const r = el.getBoundingClientRect();
+      return r.width > 0 && r.height > 0;
+    };
+
+    const pickerCandidates = Array.from(document.querySelectorAll(
+      'button[data-test-id*="bard-mode"], button[aria-haspopup="menu"], button[aria-haspopup="listbox"], bard-mode-switcher button, .model-picker-container button, button'
+    )).filter(isVisible);
+
+    const picker = pickerCandidates.find((btn) => {
+      const t = (btn.innerText || btn.textContent || btn.getAttribute('aria-label') || '').trim();
+      if (!t || t.length > 36) return false;
+      return /neon|pro|flash|argon|thinking|思考|高|中|低|model|模型|gemini|2\\.5|3\\.0|2\\.0|4/i.test(t)
+        && !/send|发送|stop|停止|copy|复制|new chat|新对话|settings|设置/i.test(t);
+    });
+
+    if (!picker) return { ok: false, reason: 'no_picker' };
+    const curLabel = norm(picker.innerText || picker.textContent || picker.getAttribute('aria-label') || '');
+    if (curLabel.includes(want)) {
+      return { ok: true, alreadySelected: true, current: (picker.innerText || '').trim() };
+    }
+
+    picker.click();
+    await sleep(220);
+
+    const menuItems = Array.from(document.querySelectorAll(
+      '[role="menuitem"], [role="menuitemradio"], [role="option"], mat-option, button.mat-mdc-menu-item, .cdk-overlay-pane button, .cdk-overlay-pane [role="button"]'
+    )).filter(isVisible);
+
+    const match = menuItems.find((item) => {
+      const txt = norm(item.innerText || item.textContent || item.getAttribute('aria-label') || '');
+      return txt && txt.includes(want);
+    });
+
+    if (match) {
+      match.click();
+      await sleep(180);
+      return { ok: true, switched: true, to: (match.innerText || '').trim() };
+    }
+
+    // Close menu if target not found
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true }));
+    return { ok: false, reason: 'option_not_found', current: (picker.innerText || '').trim() };
+  })();`;
+}

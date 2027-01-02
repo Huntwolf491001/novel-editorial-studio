@@ -1832,6 +1832,7 @@ export function createStudioHttpServer({
             if (typeof body.geminiAgyModel === 'string' && body.geminiAgyModel.trim()) s.geminiAgyModel = body.geminiAgyModel.trim();
             if (['agy_clean', 'api', 'web'].includes(body.geminiMode)) s.geminiMode = body.geminiMode;
             if (typeof body.geminiModel === 'string' && body.geminiModel.trim()) s.geminiModel = body.geminiModel.trim();
+            if (typeof body.geminiWebPreferredModel === 'string') s.geminiWebPreferredModel = body.geminiWebPreferredModel.trim();
             if (typeof body.geminiApiKey === 'string') s.geminiApiKey = body.geminiApiKey.trim();
             if (body.webProxyMode === 'system' || body.webProxyMode === 'custom') s.webProxyMode = body.webProxyMode;
             if (typeof body.webProxyUrl === 'string') s.webProxyUrl = body.webProxyUrl.trim();

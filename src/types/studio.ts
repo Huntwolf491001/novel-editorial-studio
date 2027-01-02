@@ -507,6 +507,7 @@ export interface StudioState {
   geminiMode: 'agy_clean' | 'api' | 'web';
   geminiAgyModel: string;
   geminiModel: string;
+  geminiWebPreferredModel?: string;
   webProxyMode?: 'system' | 'custom';
   webProxyUrl?: string;
   hasGeminiApiKey: boolean;

@@ -34,6 +34,8 @@ import type {
 import { toGroupedModelSelectOptions } from '../lib/models';
 import { AppleSelect } from './AppleSelect';
 import {
+  buildClickNewChatScript,
+  buildEnsurePreferredModelScript,
   buildExtractFullTranscriptScript,
   buildExtractLatestReplyScript,
   buildFillPromptScript,
@@ -79,6 +81,7 @@ interface RightAiDockProps {
   pendingEditorWebFill?: { prompt: string; autoSend?: boolean; openFreshChat?: boolean; kind?: string; at: number } | null;
   onClearPendingEditorWebFill?: () => void;
   geminiMode: 'agy_clean' | 'api' | 'web';
+  geminiWebPreferredModel?: string;
   autoRelay: boolean;
   defaultCleanChat?: boolean;
   quotaMode: 'mode1' | 'mode2';
@@ -151,6 +154,7 @@ export const RightAiDock = forwardRef<RightAiDockHandle, RightAiDockProps>(funct
     pendingEditorWebFill,
     onClearPendingEditorWebFill,
     geminiMode,
+    geminiWebPreferredModel = '',
     autoRelay,
     defaultCleanChat = false,
     quotaMode,
@@ -549,6 +553,37 @@ export const RightAiDock = forwardRef<RightAiDockHandle, RightAiDockProps>(funct
     },
   }));
 
+  const ensurePreferredWebModel = async (targetRef: React.MutableRefObject<any>) => {
+    const preferred = String(geminiWebPreferredModel || '').trim();
+    if (!preferred || !targetRef.current?.executeJavaScript) return;
+    try {
+      await targetRef.current.executeJavaScript(buildEnsurePreferredModelScript(preferred));
+    } catch {
+      // non-fatal best-effort model switcher
+    }
+  };
+
+  const openFreshWebChatSpa = async (
+    targetRef: React.MutableRefObject<any>,
+    setUrl: (url: string) => void
+  ) => {
+    const wv = targetRef.current;
+    if (!wv) return;
+    const curUrl = String(wv.getURL?.() || '');
+    const isOnGemini = /^https:\/\/gemini\.google\.com\//i.test(curUrl);
+    if (isOnGemini && wv.executeJavaScript) {
+      const res = await wv.executeJavaScript(buildClickNewChatScript()).catch(() => null);
+      if (res?.ok) {
+        await ensurePreferredWebModel(targetRef);
+        return;
+      }
+    }
+    if (wv.loadURL && !/^https:\/\/gemini\.google\.com\/app\/?$/i.test(curUrl.split('?')[0].split('#')[0])) {
+      setUrl('https://gemini.google.com/app');
+      await wv.loadURL('https://gemini.google.com/app').catch(() => {});
+    }
+  };
+
   useEffect(() => {
     if (!pendingWebFill?.prompt) return;
     setTab('gemini');
@@ -559,12 +594,8 @@ export const RightAiDock = forwardRef<RightAiDockHandle, RightAiDockProps>(funct
         const shouldAutoSend = Boolean(pendingWebFill.autoSend);
         const shouldClean = Boolean(pendingWebFill.cleanChat);
         const runWriterFill = async () => {
-          if (shouldClean && webviewRef.current?.loadURL) {
-            const curUrl = String(webviewRef.current.getURL?.() || '');
-            if (!/^https:\/\/gemini\.google\.com\/app\/?$/i.test(curUrl.split('?')[0].split('#')[0])) {
-              setWebviewUrl('https://gemini.google.com/app');
-              await webviewRef.current.loadURL('https://gemini.google.com/app').catch(() => {});
-            }
+          if (shouldClean) {
+            await openFreshWebChatSpa(webviewRef, setWebviewUrl);
           }
           const ready = await waitForWebviewInputReady(webviewRef, 15000);
           if (!ready) {
@@ -572,6 +603,7 @@ export const RightAiDock = forwardRef<RightAiDockHandle, RightAiDockProps>(funct
             onToast('Gemini 网页输入框尚未就绪，Prompt 已复制到剪贴板');
             return;
           }
+          await ensurePreferredWebModel(webviewRef);
           const snap = webviewRef.current?.executeJavaScript
             ? await webviewRef.current.executeJavaScript(buildInspectWebGenerationScript()).catch(() => null)
             : null;
@@ -613,12 +645,8 @@ export const RightAiDock = forwardRef<RightAiDockHandle, RightAiDockProps>(funct
       const shouldOpenFresh = Boolean(pendingEditorWebFill.openFreshChat);
       const runFill = async () => {
         const alreadyMounted = editorWebviewMountedRef.current;
-        if (shouldOpenFresh && alreadyMounted && editorWebviewRef.current?.loadURL) {
-          const curUrl = String(editorWebviewRef.current.getURL?.() || '');
-          if (!/^https:\/\/gemini\.google\.com\/app\/?$/i.test(curUrl.split('?')[0].split('#')[0])) {
-            setEditorWebviewUrl('https://gemini.google.com/app');
-            await editorWebviewRef.current.loadURL('https://gemini.google.com/app').catch(() => {});
-          }
+        if (shouldOpenFresh && alreadyMounted) {
+          await openFreshWebChatSpa(editorWebviewRef, setEditorWebviewUrl);
         }
         const ready = await waitForWebviewInputReady(editorWebviewRef, 15000);
         editorWebviewMountedRef.current = true;
@@ -627,6 +655,7 @@ export const RightAiDock = forwardRef<RightAiDockHandle, RightAiDockProps>(funct
           onToast('编审网页尚未加载完成，交接内容已复制到剪贴板');
           return;
         }
+        await ensurePreferredWebModel(editorWebviewRef);
         const snap = editorWebviewRef.current?.executeJavaScript
           ? await editorWebviewRef.current.executeJavaScript(buildInspectWebGenerationScript()).catch(() => null)
           : null;
@@ -967,8 +996,7 @@ export const RightAiDock = forwardRef<RightAiDockHandle, RightAiDockProps>(funct
                         className="menubar-item"
                         onClick={() => {
                           setShowEditorWebMoreMenu(false);
-                          setEditorWebviewUrl('https://gemini.google.com/app');
-                          editorWebviewRef.current?.loadURL?.('https://gemini.google.com/app').catch(() => {});
+                          openFreshWebChatSpa(editorWebviewRef, setEditorWebviewUrl).catch(() => {});
                         }}
                       >
                         <Plus size={13} />
@@ -1197,8 +1225,7 @@ export const RightAiDock = forwardRef<RightAiDockHandle, RightAiDockProps>(funct
                         className="menubar-item"
                         onClick={() => {
                           setShowWebMoreMenu(false);
-                          setWebviewUrl('https://gemini.google.com/app');
-                          webviewRef.current?.loadURL?.('https://gemini.google.com/app').catch(() => {});
+                          openFreshWebChatSpa(webviewRef, setWebviewUrl).catch(() => {});
                         }}
                       >
                         <Plus size={13} />

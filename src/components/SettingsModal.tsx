@@ -197,6 +197,7 @@ export function SettingsModal({ state, agyStatus, bridge, onClose, onSaved, onTo
   const [geminiMode, setGeminiMode] = useState<'agy_clean' | 'api' | 'web'>(state.geminiMode || 'agy_clean');
   const [geminiAgyModel, setGeminiAgyModel] = useState(state.geminiAgyModel || 'gemini-4-neon-high');
   const [geminiModel, setGeminiModel] = useState(state.geminiModel || 'gemini-2.5-pro');
+  const [geminiWebPreferredModel, setGeminiWebPreferredModel] = useState(state.geminiWebPreferredModel || '');
   const [geminiApiKey, setGeminiApiKey] = useState('');
   const [clearKey, setClearKey] = useState(false);
   const [webProxyMode, setWebProxyMode] = useState<'system' | 'custom'>(state.webProxyMode === 'custom' ? 'custom' : 'system');
@@ -267,6 +268,7 @@ export function SettingsModal({ state, agyStatus, bridge, onClose, onSaved, onTo
         geminiMode,
         geminiAgyModel,
         geminiModel: geminiModel.trim(),
+        geminiWebPreferredModel: geminiWebPreferredModel.trim(),
         webProxyMode,
         webProxyUrl: webProxyUrl.trim() || 'http://127.0.0.1:7890',
         sidebarPrefs,
@@ -665,6 +667,38 @@ export function SettingsModal({ state, agyStatus, bridge, onClose, onSaved, onTo
                           options={geminiAgyModelOptions}
                           onChange={(v) => setGeminiAgyModel(v)}
                         />
+                      </div>
+                    )}
+                    {geminiMode === 'web' && (
+                      <div>
+                        <label className="field-label">网页版偏好模型 / 思考档（可选）</label>
+                        <input
+                          className="input"
+                          placeholder="留空不干预，如：Neon 高 / Pro / 思考"
+                          value={geminiWebPreferredModel}
+                          onChange={(e) => setGeminiWebPreferredModel(e.target.value)}
+                        />
+                        <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap', marginTop: 6 }}>
+                          {[
+                            { label: '不干预', value: '' },
+                            { label: 'Neon 高', value: 'Neon 高' },
+                            { label: 'Pro', value: 'Pro' },
+                            { label: '思考', value: '思考' },
+                          ].map((preset) => (
+                            <button
+                              key={preset.label}
+                              type="button"
+                              className={`btn btn-sm ${geminiWebPreferredModel === preset.value ? 'btn-primary' : ''}`}
+                              style={{ padding: '2px 8px', fontSize: 11 }}
+                              onClick={() => setGeminiWebPreferredModel(preset.value)}
+                            >
+                              {preset.label}
+                            </button>
+                          ))}
+                        </div>
+                        <div className="muted" style={{ fontSize: 11, marginTop: 4 }}>
+                          自动发送或新开对话时，优先在 Gemini 网页右上角/左上角下拉框保持该模型档位。
+                        </div>
                       </div>
                     )}
                     {geminiMode === 'api' && (
